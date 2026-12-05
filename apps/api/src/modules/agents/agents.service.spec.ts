@@ -6,6 +6,7 @@ import {
 } from './agent.errors.js';
 import type { Agent } from './agent.types.js';
 import type { AgentsRepository } from './agents.repository.js';
+import type { AgentRegistry } from '../../shared/mastra/agent.registry.js';
 import { AgentsService } from './agents.service.js';
 
 const agent: Agent = {
@@ -32,8 +33,15 @@ function setup() {
     update: vi.fn(),
     archive: vi.fn(),
   };
-  const service = new AgentsService(repository as unknown as AgentsRepository);
-  return { repository, service };
+  const registry = {
+    resolve: vi.fn(),
+    evict: vi.fn(),
+  };
+  const service = new AgentsService(
+    repository as unknown as AgentsRepository,
+    registry as unknown as AgentRegistry,
+  );
+  return { repository, registry, service };
 }
 
 describe('AgentsService', () => {
@@ -137,26 +145,62 @@ describe('AgentsService', () => {
   });
 
   describe('archive', () => {
-    it('arquiva agente ativo', async () => {
-      const { repository, service } = setup();
+    it('arquiva agente ativo e tira do registro da Mastra', async () => {
+      const { repository, registry, service } = setup();
       repository.findById.mockResolvedValue(agent);
       await service.archive(agent.id);
       expect(repository.archive).toHaveBeenCalledWith(agent.id);
+      expect(registry.evict).toHaveBeenCalledWith(agent.id);
     });
 
     it('é idempotente para agente já arquivado', async () => {
-      const { repository, service } = setup();
+      const { repository, registry, service } = setup();
       repository.findById.mockResolvedValue({ ...agent, status: 'archived' });
       await service.archive(agent.id);
       expect(repository.archive).not.toHaveBeenCalled();
+      expect(registry.evict).toHaveBeenCalledWith(agent.id);
     });
 
     it('lança AgentNotFoundError quando não existe', async () => {
-      const { repository, service } = setup();
+      const { repository, registry, service } = setup();
       repository.findById.mockResolvedValue(null);
       await expect(service.archive(agent.id)).rejects.toBeInstanceOf(
         AgentNotFoundError,
       );
+      expect(registry.evict).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('runtimeAgent', () => {
+    it('resolve o agente salvo no registro da Mastra', async () => {
+      const { repository, registry, service } = setup();
+      const runtime = { id: agent.id };
+      repository.findById.mockResolvedValue(agent);
+      registry.resolve.mockReturnValue(runtime);
+
+      await expect(service.runtimeAgent(agent.id)).resolves.toBe(runtime);
+      expect(registry.resolve).toHaveBeenCalledWith(agent);
+    });
+
+    it('recusa agente arquivado e garante que ele saia do registro', async () => {
+      const { repository, registry, service } = setup();
+      repository.findById.mockResolvedValue({ ...agent, status: 'archived' });
+
+      await expect(service.runtimeAgent(agent.id)).rejects.toBeInstanceOf(
+        AgentArchivedError,
+      );
+      expect(registry.resolve).not.toHaveBeenCalled();
+      expect(registry.evict).toHaveBeenCalledWith(agent.id);
+    });
+
+    it('lança AgentNotFoundError quando não existe', async () => {
+      const { repository, registry, service } = setup();
+      repository.findById.mockResolvedValue(null);
+
+      await expect(service.runtimeAgent(agent.id)).rejects.toBeInstanceOf(
+        AgentNotFoundError,
+      );
+      expect(registry.resolve).not.toHaveBeenCalled();
     });
   });
 });
