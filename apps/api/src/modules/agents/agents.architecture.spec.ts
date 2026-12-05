@@ -25,6 +25,10 @@ const forbidden = [
   },
   { pattern: /from ['"]zod['"]/, reason: 'importa Zod de DTO' },
   {
+    pattern: /from ['"]@mastra\//,
+    reason: 'importa @mastra/* direto (use src/shared/mastra/)',
+  },
+  {
     pattern: /\b\w+(Exception)\b/,
     reason: 'usa exceções HTTP do Nest',
   },

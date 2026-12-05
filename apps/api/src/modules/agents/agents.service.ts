@@ -1,6 +1,11 @@
 import { Injectable } from '@nestjs/common';
 
 import {
+  AgentRegistry,
+  type RuntimeAgent,
+} from '../../shared/mastra/agent.registry.js';
+
+import {
   AgentArchivedError,
   AgentNotFoundError,
   AgentValidationError,
@@ -23,7 +28,10 @@ import { AgentsRepository } from './agents.repository.js';
 /** Casos de uso de agentes. Independente da interface (HTTP interna ou pública). */
 @Injectable()
 export class AgentsService {
-  constructor(private readonly repository: AgentsRepository) {}
+  constructor(
+    private readonly repository: AgentsRepository,
+    private readonly registry: AgentRegistry,
+  ) {}
 
   async create(input: CreateAgentInput): Promise<Agent> {
     const draft = resolveCreate(input);
@@ -64,12 +72,25 @@ export class AgentsService {
     return updated;
   }
 
-  /** Soft delete idempotente. */
+  /** Soft delete idempotente. Também tira o agente do registro da Mastra. */
   async archive(id: string): Promise<void> {
     const current = await this.get(id);
-    if (current.status === 'archived') {
-      return;
+    if (current.status === 'active') {
+      await this.repository.archive(id);
     }
-    await this.repository.archive(id);
+    this.registry.evict(id);
+  }
+
+  /**
+   * Agente da Mastra montado a partir do estado salvo, registrado na instância
+   * `Mastra` do processo. Ponto de entrada da execução (spec 002); não executa.
+   */
+  async runtimeAgent(id: string): Promise<RuntimeAgent> {
+    const agent = await this.get(id);
+    if (agent.status === 'archived') {
+      this.registry.evict(id);
+      throw new AgentArchivedError(id);
+    }
+    return this.registry.resolve(agent);
   }
 }

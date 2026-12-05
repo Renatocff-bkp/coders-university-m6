@@ -38,21 +38,21 @@ Monorepo [Turborepo](https://turborepo.dev) + [Bun](https://bun.sh) workspaces c
 
 ## Stack
 
-| Camada          | Tecnologia                                                            | Situação  |
-| --------------- | --------------------------------------------------------------------- | --------- |
-| Runtime / PM    | Node >= 24, Bun 1.4.5 (workspaces)                                    | existe    |
-| Orquestração    | Turborepo 2                                                           | existe    |
-| Backend         | NestJS 12 (ESM), `@nestjs/platform-express`                           | existe    |
-| Banco           | Postgres 17 (Docker Compose, porta `54322`)                           | existe    |
-| ORM             | Drizzle ORM + drizzle-kit, migrations em `/migrations`                | existe    |
-| Observabilidade | NestJS Observe (`@nestjs/observe`), opcional via `.env`               | existe    |
-| Testes          | Vitest (unitário e e2e), Supertest                                    | existe    |
-| Lint / format   | oxlint (`--type-aware`), Prettier                                     | existe    |
-| Frontend        | React + Vite + TypeScript                                             | planejado |
-| UI              | Tailwind CSS + shadcn/ui (ver [DESIGN_SYSTEM.md](DESIGN_SYSTEM.md))   | planejado |
-| Agentes (LLM)   | [Mastra](https://mastra.ai) (`@mastra/core`), atrás da `AgentFactory` | existe    |
-| Validação       | Zod 4 + `StandardSchemaValidationPipe`                                | existe    |
-| OpenAPI         | `@nestjs/swagger` (lê os schemas Zod via Standard Schema)             | existe    |
+| Camada          | Tecnologia                                                                                 | Situação  |
+| --------------- | ------------------------------------------------------------------------------------------ | --------- |
+| Runtime / PM    | Node >= 24, Bun 1.4.5 (workspaces)                                                         | existe    |
+| Orquestração    | Turborepo 2                                                                                | existe    |
+| Backend         | NestJS 12 (ESM), `@nestjs/platform-express`                                                | existe    |
+| Banco           | Postgres 17 (Docker Compose, porta `54322`)                                                | existe    |
+| ORM             | Drizzle ORM + drizzle-kit, migrations em `/migrations`                                     | existe    |
+| Observabilidade | NestJS Observe (`@nestjs/observe`), opcional via `.env`                                    | existe    |
+| Testes          | Vitest (unitário e e2e), Supertest                                                         | existe    |
+| Lint / format   | oxlint (`--type-aware`), Prettier                                                          | existe    |
+| Frontend        | React + Vite + TypeScript                                                                  | planejado |
+| UI              | Tailwind CSS + shadcn/ui (ver [DESIGN_SYSTEM.md](DESIGN_SYSTEM.md))                        | planejado |
+| Agentes (LLM)   | [Mastra](https://mastra.ai) (`@mastra/core`), atrás da `AgentFactory` e do `AgentRegistry` | existe    |
+| Validação       | Zod 4 + `StandardSchemaValidationPipe`                                                     | existe    |
+| OpenAPI         | `@nestjs/swagger` (lê os schemas Zod via Standard Schema)                                  | existe    |
 
 ## apps/api (NestJS)
 
@@ -66,8 +66,9 @@ apps/api/src/
 │   │   ├── database.module.ts   # módulo global: Pool pg + instância Drizzle (tokens DATABASE / DATABASE_POOL)
 │   │   └── schema.ts            # schema Drizzle (fonte das migrations)
 │   └── mastra/
-│       ├── mastra.module.ts     # exporta a AgentFactory
+│       ├── mastra.module.ts     # instância Mastra do processo + AgentFactory + AgentRegistry
 │       ├── agent.factory.ts     # agente salvo → Agent da Mastra (sem executar)
+│       ├── agent.registry.ts    # registra/substitui/remove agentes na instância Mastra, sob demanda
 │       └── models.ts            # lista de modelos permitidos (provider/model)
 └── modules/                     # um módulo por contexto de domínio
     ├── agents/                  # CRUD de agentes (existe)
@@ -89,7 +90,7 @@ Princípios:
 - **`shared/`** guarda infraestrutura transversal (banco, config, integração com LLM). Módulos de domínio não importam uns dos outros por caminho interno; dependem do que o outro módulo exporta.
 - **Banco**: injete `DATABASE` (`NodePgDatabase<typeof schema>`) via `@Inject(DATABASE)`. O schema fica em `shared/database/schema.ts` (ou é dividido por módulo e reexportado ali).
 - **Domínio × interface**: o domínio de um módulo (service, repository, regras, tipos, erros) não importa nada de `interfaces/`, de DTOs Zod, de `@nestjs/swagger` nem de exceções HTTP. Cada interface (`interfaces/http/internal/` hoje; `interfaces/http/public/` no futuro) tem módulo, DTOs, presenter e filter próprios e depende só do service exportado. Erros de domínio viram HTTP no filter da interface. Um teste (`agents.architecture.spec.ts`) garante a regra.
-- **Mastra**: o Postgres é a fonte da verdade; a `AgentFactory` monta o `Agent` da Mastra a partir do registro salvo. Todo uso da Mastra fica atrás dela.
+- **Mastra**: o Postgres é a fonte da verdade; a `AgentFactory` monta o `Agent` da Mastra a partir do registro salvo e o `AgentRegistry` o registra na instância `Mastra` do processo (`new Mastra({ logger: false })`, sem storage nem servidor próprios). O registro é um cache em memória preenchido sob demanda por `AgentsService.runtimeAgent(id)`: registra na primeira resolução, substitui (`removeAgent` + `addAgent`) quando o `updatedAt` salvo é mais novo e remove ao arquivar. Como cada instância da API compara com o banco a cada resolução, várias instâncias convergem sem sincronização entre si. Só `src/shared/mastra/` importa `@mastra/*` (garantido por `agents.architecture.spec.ts`).
 - **Execução de agentes** fica atrás de uma interface própria (ex.: `AgentRunner`) para que provedor de LLM e ferramentas possam ser trocados e simulados nos testes.
 - **Segredos** (chaves de LLM e de ferramentas) vêm de variáveis de ambiente / armazenamento cifrado e nunca são devolvidos pela API.
 
