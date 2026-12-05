@@ -1,0 +1,75 @@
+import { Injectable } from '@nestjs/common';
+
+import {
+  AgentArchivedError,
+  AgentNotFoundError,
+  AgentValidationError,
+} from './agent.errors.js';
+import {
+  assertValidDraft,
+  isEmptyUpdate,
+  mergeUpdate,
+  resolveCreate,
+} from './agent.rules.js';
+import type {
+  Agent,
+  AgentPage,
+  CreateAgentInput,
+  ListAgentsQuery,
+  UpdateAgentInput,
+} from './agent.types.js';
+import { AgentsRepository } from './agents.repository.js';
+
+/** Casos de uso de agentes. Independente da interface (HTTP interna ou pública). */
+@Injectable()
+export class AgentsService {
+  constructor(private readonly repository: AgentsRepository) {}
+
+  async create(input: CreateAgentInput): Promise<Agent> {
+    const draft = resolveCreate(input);
+    assertValidDraft(draft);
+    return this.repository.create(draft);
+  }
+
+  list(query: ListAgentsQuery): Promise<AgentPage> {
+    return this.repository.list(query);
+  }
+
+  async get(id: string): Promise<Agent> {
+    const agent = await this.repository.findById(id);
+    if (!agent) {
+      throw new AgentNotFoundError(id);
+    }
+    return agent;
+  }
+
+  async update(id: string, input: UpdateAgentInput): Promise<Agent> {
+    if (isEmptyUpdate(input)) {
+      throw new AgentValidationError([
+        { path: '', message: 'informe ao menos um campo para editar' },
+      ]);
+    }
+    const current = await this.get(id);
+    if (current.status === 'archived') {
+      throw new AgentArchivedError(id);
+    }
+    const draft = mergeUpdate(current, input);
+    assertValidDraft(draft);
+
+    const updated = await this.repository.update(id, draft);
+    if (!updated) {
+      // Arquivado entre a leitura e a escrita.
+      throw new AgentArchivedError(id);
+    }
+    return updated;
+  }
+
+  /** Soft delete idempotente. */
+  async archive(id: string): Promise<void> {
+    const current = await this.get(id);
+    if (current.status === 'archived') {
+      return;
+    }
+    await this.repository.archive(id);
+  }
+}

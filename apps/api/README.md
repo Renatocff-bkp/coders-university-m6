@@ -44,13 +44,18 @@ $ bun run start:dev
 $ bun run start:prod
 ```
 
+## Endpoints e documentação
+
+API interna de agentes (`/agents`). Com a API rodando fora de produção, a documentação OpenAPI fica em `http://localhost:8080/internal/docs`.
+
 ## Run tests
 
 ```bash
-# unit tests
+# unit tests (não precisam de banco)
 $ bun run test
 
-# e2e tests
+# e2e tests: precisam do Postgres do projeto no ar e migrado
+# (na raiz: bun run infra:up && bun run db:migrate)
 $ bun run test:e2e
 
 # test coverage

@@ -1,0 +1,60 @@
+import { Test } from '@nestjs/testing';
+import type { INestApplication } from '@nestjs/common';
+import request from 'supertest';
+import type { App } from 'supertest/types.js';
+
+import { AppModule } from '../src/app.module.js';
+import { setupInternalDocs } from '../src/internal-docs.js';
+
+async function createApp(nodeEnv: string): Promise<INestApplication<App>> {
+  const previous = process.env.NODE_ENV;
+  process.env.NODE_ENV = nodeEnv;
+  try {
+    const moduleRef = await Test.createTestingModule({
+      imports: [AppModule],
+    }).compile();
+    const app = moduleRef.createNestApplication<INestApplication<App>>();
+    setupInternalDocs(app);
+    await app.init();
+    return app;
+  } finally {
+    process.env.NODE_ENV = previous;
+  }
+}
+
+describe('Documentação interna (e2e)', () => {
+  it('serve /internal/docs fora de produção com os cinco endpoints', async () => {
+    const app = await createApp('development');
+    try {
+      await request(app.getHttpServer()).get('/internal/docs').expect(200);
+      const { body } = await request(app.getHttpServer())
+        .get('/internal/docs-json')
+        .expect(200);
+      const operations = Object.entries(
+        body.paths as Record<string, Record<string, unknown>>,
+      ).flatMap(([path, methods]) =>
+        Object.keys(methods).map((method) => `${method.toUpperCase()} ${path}`),
+      );
+      expect(operations.sort()).toEqual(
+        [
+          'DELETE /agents/{id}',
+          'GET /agents',
+          'GET /agents/{id}',
+          'PATCH /agents/{id}',
+          'POST /agents',
+        ].sort(),
+      );
+    } finally {
+      await app.close();
+    }
+  });
+
+  it('não serve /internal/docs em produção', async () => {
+    const app = await createApp('production');
+    try {
+      await request(app.getHttpServer()).get('/internal/docs').expect(404);
+    } finally {
+      await app.close();
+    }
+  });
+});

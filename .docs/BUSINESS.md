@@ -29,23 +29,37 @@ As quatro capacidades centrais do produto:
 
 Use estes termos no código, na API, na interface e nas specs. O modelo de dados detalhado é decidido em cada spec; aqui fica o significado.
 
-| Termo         | Código (en)    | Significado                                                                                               |
-| ------------- | -------------- | --------------------------------------------------------------------------------------------------------- |
-| Agente        | `Agent`        | Um agente customizado: identidade (nome, slug, descrição) e status (ativo/arquivado).                     |
-| Versão        | `AgentVersion` | Configuração imutável de um agente: instruções, modelo, parâmetros e ferramentas. Toda execução usa uma.  |
-| Ferramenta    | `Tool`         | Capacidade que o agente pode chamar durante a execução (ex.: busca HTTP, consulta a banco, servidor MCP). |
-| Execução      | `Run`          | Uma chamada do agente com uma entrada. Tem status, saída, erro, tokens, custo estimado e duração.         |
-| Passo         | `RunStep`      | Evento dentro de uma execução: mensagem do modelo, chamada de ferramenta, resultado de ferramenta, erro.  |
-| Caso de teste | `TestCase`     | Entrada + critério de sucesso usado para verificar uma versão do agente.                                  |
-| Verificação   | `Evaluation`   | Rodada de casos de teste contra uma versão, com o resultado de cada caso (passou/falhou).                 |
+| Termo         | Código (en)    | Significado                                                                                                                     |
+| ------------- | -------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| Agente        | `Agent`        | Um agente customizado: identidade (nome, slug, descrição) e status (ativo/arquivado).                                           |
+| Configuração  | `AgentConfig`  | Configuração atual de um agente (instruções, modelo, triggers). 1:1 com o agente; editada no lugar até existirem versões.       |
+| Trigger       | `Trigger`      | Forma de disparar um agente: `endpoint` (execução manual pelo endpoint interno) e/ou `cron` (expressão de 5 campos + timezone). |
+| Versão        | `AgentVersion` | Configuração imutável de um agente: instruções, modelo, parâmetros e ferramentas. Toda execução usa uma.                        |
+| Ferramenta    | `Tool`         | Capacidade que o agente pode chamar durante a execução (ex.: busca HTTP, consulta a banco, servidor MCP).                       |
+| Execução      | `Run`          | Uma chamada do agente com uma entrada. Tem status, saída, erro, tokens, custo estimado e duração.                               |
+| Passo         | `RunStep`      | Evento dentro de uma execução: mensagem do modelo, chamada de ferramenta, resultado de ferramenta, erro.                        |
+| Caso de teste | `TestCase`     | Entrada + critério de sucesso usado para verificar uma versão do agente.                                                        |
+| Verificação   | `Evaluation`   | Rodada de casos de teste contra uma versão, com o resultado de cada caso (passou/falhou).                                       |
 
 ### Status de uma execução
 
 `queued` → `running` → `succeeded` | `failed` | `cancelled`
 
+## Formas de execução
+
+Ambas internas (a execução em si é da spec 002; a spec 001 só cadastra a configuração):
+
+1. **Manual (endpoint)** — pela interface, o usuário abre os detalhes de um agente e clica em executar; a interface chama um endpoint interno da API. Permitido quando `triggers.endpoint.enabled = true` (padrão).
+2. **Automática (cron)** — o agente roda em background no horário de `triggers.cron` (`enabled`, `expression`, `timezone` IANA, padrão `UTC`).
+
+**Não há integrações externas**: nenhum endpoint é público e não existe webhook para terceiros.
+
 ## Regras de negócio
 
-- Uma versão publicada **não é editada**: alterar um agente cria uma nova versão.
+- Uma versão publicada **não é editada**: alterar um agente cria uma nova versão. _Ainda não implementado_: até a spec de versões, a edição atualiza a `AgentConfig` no lugar (spec 001).
+- Não pode haver dois agentes **ativos** com o mesmo nome (sem diferenciar maiúsculas/minúsculas, após `trim`). Arquivados não bloqueiam o nome.
+- O modelo de um agente precisa estar na lista de modelos permitidos (`apps/api/src/shared/mastra/models.ts`).
+- Arquivar é soft delete e não altera os triggers; agentes arquivados não podem ser editados nem executados.
 - Toda execução registra **qual versão** do agente foi usada, para que o resultado seja reproduzível.
 - Um agente arquivado não pode ser executado, mas seu histórico continua acessível.
 - Segredos usados por agentes (chaves de provedores de LLM, tokens de ferramentas) **nunca** aparecem na interface, em logs ou na resposta da API.
@@ -60,7 +74,7 @@ Use estes termos no código, na API, na interface e nas specs. O modelo de dados
 
 Decisões que ainda serão tomadas em specs (registre aqui quando forem resolvidas):
 
-- Provedor(es) de LLM suportados e como a chave de cada um é configurada.
+- Como a chave de cada provedor de LLM é configurada. _Resolvido em parte (spec 001)_: agentes são geridos com a [Mastra](https://mastra.ai) (`@mastra/core`) e os provedores suportados são Anthropic e OpenAI, no formato `provider/model` do model router.
 - Autenticação de quem acessa a plataforma (usuário único, login próprio, SSO).
 - Execução síncrona (resposta na mesma requisição) ou assíncrona (fila + acompanhamento por streaming/polling).
 - Formato dos critérios de sucesso de um caso de teste (comparação exata, regex, avaliação por LLM).

@@ -38,34 +38,49 @@ Monorepo [Turborepo](https://turborepo.dev) + [Bun](https://bun.sh) workspaces c
 
 ## Stack
 
-| Camada          | Tecnologia                                                                     | Situação  |
-| --------------- | ------------------------------------------------------------------------------ | --------- |
-| Runtime / PM    | Node >= 24, Bun 1.4.5 (workspaces)                                             | existe    |
-| Orquestração    | Turborepo 2                                                                    | existe    |
-| Backend         | NestJS 12 (ESM), `@nestjs/platform-express`                                    | existe    |
-| Banco           | Postgres 17 (Docker Compose, porta `54322`)                                    | existe    |
-| ORM             | Drizzle ORM + drizzle-kit, migrations em `/migrations`                         | existe    |
-| Observabilidade | NestJS Observe (`@nestjs/observe`), opcional via `.env`                        | existe    |
-| Testes          | Vitest (unitário e e2e), Supertest                                             | existe    |
-| Lint / format   | oxlint (`--type-aware`), Prettier                                              | existe    |
-| Frontend        | React + Vite + TypeScript                                                      | planejado |
-| UI              | Tailwind CSS + shadcn/ui (ver [DESIGN_SYSTEM.md](DESIGN_SYSTEM.md))            | planejado |
-| Agentes (LLM)   | A definir — candidato: `@nestjs/ai` (ver [BUSINESS.md](BUSINESS.md#em-aberto)) | planejado |
+| Camada          | Tecnologia                                                            | Situação  |
+| --------------- | --------------------------------------------------------------------- | --------- |
+| Runtime / PM    | Node >= 24, Bun 1.4.5 (workspaces)                                    | existe    |
+| Orquestração    | Turborepo 2                                                           | existe    |
+| Backend         | NestJS 12 (ESM), `@nestjs/platform-express`                           | existe    |
+| Banco           | Postgres 17 (Docker Compose, porta `54322`)                           | existe    |
+| ORM             | Drizzle ORM + drizzle-kit, migrations em `/migrations`                | existe    |
+| Observabilidade | NestJS Observe (`@nestjs/observe`), opcional via `.env`               | existe    |
+| Testes          | Vitest (unitário e e2e), Supertest                                    | existe    |
+| Lint / format   | oxlint (`--type-aware`), Prettier                                     | existe    |
+| Frontend        | React + Vite + TypeScript                                             | planejado |
+| UI              | Tailwind CSS + shadcn/ui (ver [DESIGN_SYSTEM.md](DESIGN_SYSTEM.md))   | planejado |
+| Agentes (LLM)   | [Mastra](https://mastra.ai) (`@mastra/core`), atrás da `AgentFactory` | existe    |
+| Validação       | Zod 4 + `StandardSchemaValidationPipe`                                | existe    |
+| OpenAPI         | `@nestjs/swagger` (lê os schemas Zod via Standard Schema)             | existe    |
 
 ## apps/api (NestJS)
 
 ```
 apps/api/src/
 ├── main.ts                      # bootstrap, escuta em PORT (8080 no .env.example)
-├── app.module.ts                # módulo raiz: Observe + Database + módulos de domínio
+├── app.module.ts                # módulo raiz: Observe + Database + Mastra + interfaces HTTP
+├── internal-docs.ts             # OpenAPI da API interna em /internal/docs (fora de produção)
 ├── shared/
-│   └── database/
-│       ├── database.module.ts   # módulo global: Pool pg + instância Drizzle (tokens DATABASE / DATABASE_POOL)
-│       └── schema.ts            # schema Drizzle (fonte das migrations)
-└── modules/                     # (planejado) um módulo por contexto de domínio
-    ├── agents/                  # CRUD de agentes e versões
-    ├── runs/                    # execução e histórico de execuções
-    └── evaluations/             # casos de teste e verificações
+│   ├── database/
+│   │   ├── database.module.ts   # módulo global: Pool pg + instância Drizzle (tokens DATABASE / DATABASE_POOL)
+│   │   └── schema.ts            # schema Drizzle (fonte das migrations)
+│   └── mastra/
+│       ├── mastra.module.ts     # exporta a AgentFactory
+│       ├── agent.factory.ts     # agente salvo → Agent da Mastra (sem executar)
+│       └── models.ts            # lista de modelos permitidos (provider/model)
+└── modules/                     # um módulo por contexto de domínio
+    ├── agents/                  # CRUD de agentes (existe)
+    │   ├── agents.module.ts     # domínio: AgentsService + AgentsRepository
+    │   ├── agents.service.ts    # casos de uso
+    │   ├── agents.repository.ts # Drizzle (transações, tradução de 23505)
+    │   ├── agent.rules.ts       # modelo, cron, timezone, mescla do PATCH
+    │   ├── agent.errors.ts      # erros de domínio
+    │   ├── agent.types.ts       # tipos de domínio
+    │   └── interfaces/http/
+    │       └── internal/        # API interna (apps/web): controller, DTOs Zod, presenter, filter, pipe
+    ├── runs/                    # (planejado) execução e histórico de execuções
+    └── evaluations/             # (planejado) casos de teste e verificações
 ```
 
 Princípios:
@@ -73,16 +88,26 @@ Princípios:
 - **Um módulo NestJS por contexto de domínio** (`agents`, `runs`, `evaluations`), cada um com controller → service → acesso a dados. Controllers só tratam HTTP (validação, status, DTOs); a regra de negócio fica no service.
 - **`shared/`** guarda infraestrutura transversal (banco, config, integração com LLM). Módulos de domínio não importam uns dos outros por caminho interno; dependem do que o outro módulo exporta.
 - **Banco**: injete `DATABASE` (`NodePgDatabase<typeof schema>`) via `@Inject(DATABASE)`. O schema fica em `shared/database/schema.ts` (ou é dividido por módulo e reexportado ali).
+- **Domínio × interface**: o domínio de um módulo (service, repository, regras, tipos, erros) não importa nada de `interfaces/`, de DTOs Zod, de `@nestjs/swagger` nem de exceções HTTP. Cada interface (`interfaces/http/internal/` hoje; `interfaces/http/public/` no futuro) tem módulo, DTOs, presenter e filter próprios e depende só do service exportado. Erros de domínio viram HTTP no filter da interface. Um teste (`agents.architecture.spec.ts`) garante a regra.
+- **Mastra**: o Postgres é a fonte da verdade; a `AgentFactory` monta o `Agent` da Mastra a partir do registro salvo. Todo uso da Mastra fica atrás dela.
 - **Execução de agentes** fica atrás de uma interface própria (ex.: `AgentRunner`) para que provedor de LLM e ferramentas possam ser trocados e simulados nos testes.
 - **Segredos** (chaves de LLM e de ferramentas) vêm de variáveis de ambiente / armazenamento cifrado e nunca são devolvidos pela API.
 
 ### API HTTP
 
 - REST com JSON, recursos no plural: `/agents`, `/agents/:id/versions`, `/runs`, `/runs/:id`, `/evaluations`.
+- A **API interna** (consumida pela `apps/web`) não tem prefixo e é a única existente; nenhum endpoint é público. Existentes: `POST/GET /agents`, `GET/PATCH/DELETE /agents/:id` (`DELETE` arquiva).
 - Execuções longas expõem o andamento por **Server-Sent Events** (`GET /runs/:id/events`) ou retorno em streaming (o Nest aceita `ReadableStream`/async generator no handler).
-- Erros seguem o formato padrão de exceção do Nest (`statusCode`, `message`, `error`).
-- Validação de entrada com Standard Schema (Zod) via `StandardSchemaValidationPipe`.
-- Documentação OpenAPI via `@nestjs/swagger` quando os primeiros endpoints de domínio existirem.
+- Erros seguem o formato padrão de exceção do Nest (`statusCode`, `message`, `error`). Os `400` de validação trazem também `issues: [{ path, message }]`, com o caminho do campo em notação de ponto (`""` quando não há campo).
+- Validação de entrada com Standard Schema (Zod, mensagens em pt-BR) via `InternalValidationPipe` (subclasse do `StandardSchemaValidationPipe` que produz `issues`).
+- Documentação OpenAPI via `@nestjs/swagger` em `GET /internal/docs` (JSON em `/internal/docs-json`), só dos controllers internos e desligada com `NODE_ENV=production`.
+
+### Banco
+
+| Tabela          | Conteúdo                                                                                            |
+| --------------- | --------------------------------------------------------------------------------------------------- |
+| `agents`        | identidade e status (`agent_status`: `active`/`archived`); único parcial `lower(name)` entre ativos |
+| `agent_configs` | 1:1 com `agents`: instruções, modelo, `endpoint_enabled`, `cron_*`                                  |
 
 ## apps/web (React + Vite) — planejado
 
