@@ -31,12 +31,20 @@ export interface Agent {
   status: AgentStatus;
   instructions: string;
   model: string;
-  /** Número da versão atual (instruções + modelo). */
+  /** Número da versão atual (instruções + modelo + tools). */
   currentVersion: number;
+  /** Ids das tools habilitadas na versão atual. */
+  tools: string[];
   runnable: AgentRunnable;
   triggers: {
     endpoint: { enabled: boolean };
     cron: { enabled: boolean; expression: string | null; timezone: string };
+    /** Ao terminar com sucesso, dispara outro agente (trigger Agent). */
+    agent: {
+      enabled: boolean;
+      targetAgentId: string | null;
+      target: { id: string; name: string; status: AgentStatus } | null;
+    };
   };
   createdAt: string;
   updatedAt: string;
@@ -53,6 +61,7 @@ export interface AgentPage {
 export interface AgentVersionSummary {
   number: number;
   model: string;
+  tools: string[];
   createdAt: string;
   current: boolean;
 }
@@ -91,9 +100,11 @@ export interface CreateAgentRequest {
   description?: string;
   instructions: string;
   model: string;
+  tools?: string[];
   triggers?: {
     endpoint?: { enabled?: boolean };
     cron?: { enabled?: boolean; expression?: string; timezone?: string };
+    agent?: { enabled?: boolean; targetAgentId?: string | null };
   };
 }
 
@@ -107,6 +118,8 @@ export const FORM_FIELD_PATHS = [
   'model',
   'triggers.cron.expression',
   'triggers.cron.timezone',
+  'tools',
+  'triggers.agent.targetAgentId',
 ] as const;
 export type FormFieldPath = (typeof FORM_FIELD_PATHS)[number];
 
@@ -124,6 +137,10 @@ export interface AgentFormValues {
   cronEnabled: boolean;
   cronExpression: string;
   cronTimezone: string;
+  tools: string[];
+  agentTriggerEnabled: boolean;
+  /** `''` quando nenhum agente está escolhido. */
+  agentTriggerTargetId: string;
 }
 
 export type AgentFormField = keyof AgentFormValues;
@@ -136,4 +153,6 @@ export const API_PATH_TO_FIELD: Record<FormFieldPath, AgentFormField> = {
   model: 'model',
   'triggers.cron.expression': 'cronExpression',
   'triggers.cron.timezone': 'cronTimezone',
+  tools: 'tools',
+  'triggers.agent.targetAgentId': 'agentTriggerTargetId',
 };

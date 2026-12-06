@@ -12,7 +12,8 @@ export interface AgentDefinition {
 /**
  * Converte um agente salvo no Postgres em uma instância `Agent` da Mastra.
  * Não executa nada: a chave do provedor só é resolvida na chamada ao modelo.
- * Todo uso da Mastra fica atrás desta classe.
+ * Todo uso da Mastra fica atrás desta classe. Sem tools: quem as executa é o
+ * loop do agente (src/shared/agent-loop), não a Mastra.
  */
 @Injectable()
 export class AgentFactory {

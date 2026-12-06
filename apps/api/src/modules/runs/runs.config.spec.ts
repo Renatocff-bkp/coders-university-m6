@@ -5,6 +5,7 @@ describe('loadRunsConfig', () => {
     expect(loadRunsConfig({ NODE_ENV: 'development' })).toEqual({
       timeoutMs: 300_000,
       maxConcurrency: 4,
+      maxChainDepth: 5,
       timersEnabled: true,
     });
   });
@@ -16,7 +17,12 @@ describe('loadRunsConfig', () => {
         RUN_MAX_CONCURRENCY: ' 2 ',
         NODE_ENV: 'test',
       }),
-    ).toEqual({ timeoutMs: 1000, maxConcurrency: 2, timersEnabled: false });
+    ).toEqual({
+      timeoutMs: 1000,
+      maxConcurrency: 2,
+      maxChainDepth: 5,
+      timersEnabled: false,
+    });
   });
 
   it.each(['0', '-1', '1.5', 'abc'])('recusa %s no boot', (value) => {

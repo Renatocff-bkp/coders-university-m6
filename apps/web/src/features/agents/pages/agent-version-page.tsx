@@ -19,6 +19,7 @@ import { isApiError } from '@/lib/api-client';
 import { formatDateTime } from '@/lib/format';
 
 import { ModelName } from '../components/model-name';
+import { ToolList } from '../components/tool-list';
 import { useAgent, useAgentVersion } from '../hooks';
 
 /** Página de uma versão, só leitura (RF27). */
@@ -96,6 +97,10 @@ export function AgentVersionPage() {
                 {formatDateTime(query.data.createdAt)}
               </time>
             </p>
+            <div className="flex flex-wrap items-center gap-2 text-sm">
+              <span className="text-muted-foreground">Ferramentas:</span>
+              <ToolList tools={query.data.tools} />
+            </div>
           </header>
           {!query.data.current && agent.data && (
             <Alert>

@@ -1,5 +1,6 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { and, count, desc, eq, max, type SQL } from 'drizzle-orm';
+import { alias } from 'drizzle-orm/pg-core';
 
 import {
   DATABASE,
@@ -17,6 +18,7 @@ import { AgentNameConflictError } from './agent.errors.js';
 import { createsNewVersion } from './agent.rules.js';
 import type {
   AgentDraft,
+  AgentTriggerTarget,
   AgentVersion,
   AgentVersionPage,
   CronSchedule,
@@ -28,6 +30,9 @@ import type {
 
 const ACTIVE_NAME_UNIQUE = 'agents_active_name_unique';
 const UNIQUE_VIOLATION = '23505';
+
+/** O agente alvo do trigger "Agent", no join com `agents`. */
+const targetAgents = alias(agents, 'target_agent');
 
 type Tx = Parameters<Parameters<Database['transaction']>[0]>[0];
 
@@ -50,6 +55,7 @@ export class AgentsRepository {
             number: 1,
             instructions: draft.instructions,
             model: draft.model,
+            tools: draft.tools,
           })
           .returning();
         const [config] = await tx
@@ -60,7 +66,8 @@ export class AgentsRepository {
             ...toTriggerColumns(draft),
           })
           .returning();
-        return toAgent(agent, config, version);
+        const target = await this.findTarget(tx, config.agentTriggerTargetId);
+        return toAgent(agent, config, version, target);
       }),
     );
   }
@@ -69,7 +76,7 @@ export class AgentsRepository {
     const [row] = await this.selectAgents(this.db)
       .where(eq(agents.id, id))
       .limit(1);
-    return row ? toAgent(row.agent, row.config, row.version) : null;
+    return row ? toAgent(row.agent, row.config, row.version, row.target) : null;
   }
 
   async list(query: ListAgentsQuery): Promise<StoredAgentPage> {
@@ -86,7 +93,9 @@ export class AgentsRepository {
     ]);
 
     return {
-      items: rows.map((row) => toAgent(row.agent, row.config, row.version)),
+      items: rows.map((row) =>
+        toAgent(row.agent, row.config, row.version, row.target),
+      ),
       total,
       limit: query.limit,
       offset: query.offset,
@@ -136,7 +145,7 @@ export class AgentsRepository {
           .where(eq(agentConfigs.agentId, id));
 
         const [row] = await this.selectAgents(tx).where(eq(agents.id, id));
-        return toAgent(row.agent, row.config, row.version);
+        return toAgent(row.agent, row.config, row.version, row.target);
       }),
     );
   }
@@ -197,6 +206,7 @@ export class AgentsRepository {
           agentId: full.agentId,
           number: full.number,
           model: full.model,
+          tools: full.tools,
           createdAt: full.createdAt,
           current: full.current,
         };
@@ -224,13 +234,41 @@ export class AgentsRepository {
 
   private selectAgents(db: Database | Tx) {
     return db
-      .select({ agent: agents, config: agentConfigs, version: agentVersions })
+      .select({
+        agent: agents,
+        config: agentConfigs,
+        version: agentVersions,
+        target: {
+          id: targetAgents.id,
+          name: targetAgents.name,
+          status: targetAgents.status,
+        },
+      })
       .from(agents)
       .innerJoin(agentConfigs, eq(agentConfigs.agentId, agents.id))
       .innerJoin(
         agentVersions,
         eq(agentVersions.id, agentConfigs.currentVersionId),
+      )
+      .leftJoin(
+        targetAgents,
+        eq(targetAgents.id, agentConfigs.agentTriggerTargetId),
       );
+  }
+
+  private async findTarget(
+    db: Database | Tx,
+    id: string | null,
+  ): Promise<AgentTriggerTarget | null> {
+    if (id === null) {
+      return null;
+    }
+    const [row] = await db
+      .select({ id: agents.id, name: agents.name, status: agents.status })
+      .from(agents)
+      .where(eq(agents.id, id))
+      .limit(1);
+    return row ?? null;
   }
 
   private selectVersions() {
@@ -259,6 +297,7 @@ export class AgentsRepository {
         number: (last ?? 0) + 1,
         instructions: draft.instructions,
         model: draft.model,
+        tools: draft.tools,
       })
       .returning({ id: agentVersions.id });
     return version.id;
@@ -282,6 +321,8 @@ function toTriggerColumns(draft: AgentDraft) {
     cronEnabled: draft.triggers.cron.enabled,
     cronExpression: draft.triggers.cron.expression,
     cronTimezone: draft.triggers.cron.timezone,
+    agentTriggerEnabled: draft.triggers.agent.enabled,
+    agentTriggerTargetId: draft.triggers.agent.targetAgentId,
   };
 }
 
@@ -289,6 +330,7 @@ function toAgent(
   agent: AgentRow,
   config: AgentConfigRow,
   version: AgentVersionRow,
+  target: AgentTriggerTarget | null,
 ): StoredAgent {
   return {
     id: agent.id,
@@ -298,6 +340,7 @@ function toAgent(
     instructions: version.instructions,
     model: version.model,
     currentVersion: version.number,
+    tools: version.tools,
     currentVersionId: version.id,
     triggers: {
       endpoint: { enabled: config.endpointEnabled },
@@ -305,6 +348,11 @@ function toAgent(
         enabled: config.cronEnabled,
         expression: config.cronExpression,
         timezone: config.cronTimezone,
+      },
+      agent: {
+        enabled: config.agentTriggerEnabled,
+        targetAgentId: config.agentTriggerTargetId,
+        target: target?.id ? target : null,
       },
     },
     createdAt: agent.createdAt,
@@ -324,6 +372,7 @@ function toVersion(
     number: version.number,
     instructions: version.instructions,
     model: version.model,
+    tools: version.tools,
     createdAt: version.createdAt,
     current: version.id === currentVersionId,
   };

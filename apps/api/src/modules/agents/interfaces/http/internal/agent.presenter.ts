@@ -20,6 +20,7 @@ export function presentAgent(agent: Agent): AgentResponse {
     instructions: agent.instructions,
     model: agent.model,
     currentVersion: agent.currentVersion,
+    tools: [...agent.tools],
     runnable: { manual: agent.runnable.manual, reason: agent.runnable.reason },
     triggers: {
       endpoint: { enabled: agent.triggers.endpoint.enabled },
@@ -27,6 +28,13 @@ export function presentAgent(agent: Agent): AgentResponse {
         enabled: agent.triggers.cron.enabled,
         expression: agent.triggers.cron.expression,
         timezone: agent.triggers.cron.timezone,
+      },
+      agent: {
+        enabled: agent.triggers.agent.enabled,
+        targetAgentId: agent.triggers.agent.targetAgentId,
+        target: agent.triggers.agent.target
+          ? { ...agent.triggers.agent.target }
+          : null,
       },
     },
     createdAt: agent.createdAt.toISOString(),
@@ -48,6 +56,7 @@ export function presentVersion(version: AgentVersion): AgentVersionResponse {
   return {
     number: version.number,
     model: version.model,
+    tools: [...version.tools],
     instructions: version.instructions,
     createdAt: version.createdAt.toISOString(),
     current: version.current,
@@ -61,6 +70,7 @@ export function presentVersionPage(
     items: page.items.map((version) => ({
       number: version.number,
       model: version.model,
+      tools: [...version.tools],
       createdAt: version.createdAt.toISOString(),
       current: version.current,
     })),

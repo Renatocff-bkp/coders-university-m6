@@ -21,6 +21,7 @@ import {
 import {
   AUTH_ERROR,
   costOf,
+  loopSteps,
   makeRun,
   MOCK_OUTPUT,
   scheduledAgentRuns,
@@ -326,17 +327,22 @@ export class MockAgentsDb {
       costUsd: costOf(run.model, inputTokens, outputTokens),
       finishedAt: now,
       durationMs,
-      steps: [
-        {
-          index: 0,
-          type: 'model',
-          text: MOCK_OUTPUT,
-          inputTokens,
-          outputTokens,
-          finishReason: 'stop',
-        },
-      ],
+      steps: loopSteps(MOCK_OUTPUT, inputTokens, outputTokens),
     });
+  }
+
+  private chainOf(
+    enabled: boolean,
+    targetAgentId: string | null,
+  ): Agent['triggers']['agent'] {
+    const target = this.agents.find((item) => item.id === targetAgentId);
+    return {
+      enabled,
+      targetAgentId,
+      target: target
+        ? { id: target.id, name: target.name, status: target.status }
+        : null,
+    };
   }
 
   private nameTaken(name: string, exceptId?: string) {
@@ -361,6 +367,7 @@ export class MockAgentsDb {
       instructions: body.instructions,
       model: body.model,
       currentVersion: 1,
+      tools: [...(body.tools ?? [])],
       runnable: { manual: true, reason: null },
       triggers: {
         endpoint: { enabled: body.triggers?.endpoint?.enabled ?? true },
@@ -369,6 +376,10 @@ export class MockAgentsDb {
           expression: body.triggers?.cron?.expression ?? null,
           timezone: body.triggers?.cron?.timezone ?? 'UTC',
         },
+        agent: this.chainOf(
+          body.triggers?.agent?.enabled ?? false,
+          body.triggers?.agent?.targetAgentId ?? null,
+        ),
       },
       createdAt: now,
       updatedAt: now,
@@ -387,15 +398,19 @@ export class MockAgentsDb {
     }
     const instructions = body.instructions ?? agent.instructions;
     const model = body.model ?? agent.model;
+    const tools = body.tools ?? agent.tools;
     const newVersion =
       instructions.trim() !== agent.instructions.trim() ||
-      model !== agent.model;
+      model !== agent.model ||
+      tools.join(',') !== agent.tools.join(',');
+    const chain = body.triggers?.agent;
     const cron = body.triggers?.cron;
     Object.assign(agent, {
       name: body.name ?? agent.name,
       description: body.description ?? agent.description,
       instructions,
       model,
+      tools: [...tools],
       currentVersion: agent.currentVersion + (newVersion ? 1 : 0),
       triggers: {
         endpoint: {
@@ -407,6 +422,12 @@ export class MockAgentsDb {
           expression: cron?.expression ?? agent.triggers.cron.expression,
           timezone: cron?.timezone ?? agent.triggers.cron.timezone,
         },
+        agent: this.chainOf(
+          chain?.enabled ?? agent.triggers.agent.enabled,
+          chain?.targetAgentId === undefined
+            ? agent.triggers.agent.targetAgentId
+            : chain.targetAgentId,
+        ),
       },
       updatedAt: new Date().toISOString(),
     });
@@ -419,6 +440,7 @@ export class MockAgentsDb {
         number: agent.currentVersion,
         instructions,
         model,
+        tools: [...tools],
         createdAt: agent.updatedAt,
         current: true,
       });

@@ -7,12 +7,18 @@ export interface RunsConfig {
   timeoutMs: number;
   /** Execuções simultâneas por instância. */
   maxConcurrency: number;
+  /**
+   * Quantas Runs uma cadeia do trigger `agent` pode encadear depois da
+   * primeira. Protege contra ciclos (A → B → A …).
+   */
+  maxChainDepth: number;
   /** Liga os timers de cron e da varredura. Desligado nos testes (I5). */
   timersEnabled: boolean;
 }
 
 export const DEFAULT_RUN_TIMEOUT_MS = 300_000;
 export const DEFAULT_RUN_MAX_CONCURRENCY = 4;
+export const DEFAULT_RUN_MAX_CHAIN_DEPTH = 5;
 
 export function loadRunsConfig(
   env: Record<string, string | undefined> = process.env,
@@ -23,6 +29,11 @@ export function loadRunsConfig(
       env,
       'RUN_MAX_CONCURRENCY',
       DEFAULT_RUN_MAX_CONCURRENCY,
+    ),
+    maxChainDepth: positiveInt(
+      env,
+      'RUN_MAX_CHAIN_DEPTH',
+      DEFAULT_RUN_MAX_CHAIN_DEPTH,
     ),
     timersEnabled: env.NODE_ENV !== 'test',
   };

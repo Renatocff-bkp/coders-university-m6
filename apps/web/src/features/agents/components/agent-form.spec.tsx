@@ -104,7 +104,12 @@ describe('formulário de agente', () => {
         name: 'Resumo diário',
         instructions: 'Faça um resumo diário.',
         model: 'anthropic/claude-sonnet-5-5',
-        triggers: { endpoint: { enabled: true }, cron: { enabled: false } },
+        tools: [],
+        triggers: {
+          endpoint: { enabled: true },
+          agent: { enabled: false },
+          cron: { enabled: false },
+        },
       });
     });
 
@@ -338,6 +343,80 @@ describe('formulário de agente', () => {
       expect(screen.getByLabelText('Nome')).toHaveValue(
         `${scheduledAgent.name} editado`,
       );
+    });
+  });
+
+  describe('tools e trigger Agent', () => {
+    it('habilita tools e encadeia um agente ativo escolhido no dropdown', async () => {
+      const bodies = captureBodies('post');
+      const { user } = renderApp('/agents/new');
+      await fillValidCreate(user, 'Escritor');
+
+      await user.click(screen.getByRole('switch', { name: 'Busca no Google' }));
+      await user.click(
+        screen.getByRole('switch', {
+          name: 'Disparar outro agente ao terminar',
+        }),
+      );
+      await user.click(
+        await screen.findByRole('combobox', {
+          name: 'Agente a executar ao final',
+        }),
+      );
+      // Só agentes ativos aparecem.
+      expect(
+        screen.queryByRole('option', { name: archivedAgent.name }),
+      ).not.toBeInTheDocument();
+      await user.click(
+        await screen.findByRole('option', { name: manualAgent.name }),
+      );
+      await user.click(screen.getByRole('button', { name: 'Criar agente' }));
+
+      expect(await screen.findByText('Agente criado')).toBeInTheDocument();
+      expect(bodies[0]).toMatchObject({
+        tools: ['google_search'],
+        triggers: {
+          agent: { enabled: true, targetAgentId: manualAgent.id },
+        },
+      });
+    });
+
+    it('trigger Agent ligado sem agente escolhido bloqueia o envio', async () => {
+      const bodies = captureBodies('post');
+      const { user } = renderApp('/agents/new');
+      await fillValidCreate(user);
+      await user.click(
+        screen.getByRole('switch', {
+          name: 'Disparar outro agente ao terminar',
+        }),
+      );
+      await user.click(screen.getByRole('button', { name: 'Criar agente' }));
+      expect(
+        await screen.findByText(
+          'Escolha o agente que será executado ao final.',
+        ),
+      ).toBeInTheDocument();
+      expect(bodies).toHaveLength(0);
+    });
+
+    it('na edição, o próprio agente não aparece como alvo', async () => {
+      const { user } = renderApp(`/agents/${manualAgent.id}/edit`);
+      await user.click(
+        await screen.findByRole('switch', {
+          name: 'Disparar outro agente ao terminar',
+        }),
+      );
+      await user.click(
+        await screen.findByRole('combobox', {
+          name: 'Agente a executar ao final',
+        }),
+      );
+      expect(
+        await screen.findByRole('option', { name: scheduledAgent.name }),
+      ).toBeInTheDocument();
+      expect(
+        screen.queryByRole('option', { name: manualAgent.name }),
+      ).not.toBeInTheDocument();
     });
   });
 });

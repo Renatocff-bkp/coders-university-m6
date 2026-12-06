@@ -69,6 +69,7 @@ describe('Agent versions (e2e)', () => {
         {
           number: 1,
           model: payload.model,
+          tools: [],
           current: true,
           createdAt: expect.any(String),
         },
@@ -174,7 +175,7 @@ describe('Agent versions (e2e)', () => {
     await http().get(`/agents/${agent.id}/versions?limit=101`).expect(400);
   });
 
-  it('CA5: o contrato de GET /agents/:id mantém os campos da 001', async () => {
+  it('CA5: o contrato de GET /agents/:id mantém os campos da 001 (+ tools)', async () => {
     const agent = await createAgent();
     const { body } = await http().get(`/agents/${agent.id}`).expect(200);
     expect(Object.keys(body).sort()).toEqual(
@@ -191,6 +192,7 @@ describe('Agent versions (e2e)', () => {
         'archivedAt',
         'currentVersion',
         'runnable',
+        'tools',
       ].sort(),
     );
   });

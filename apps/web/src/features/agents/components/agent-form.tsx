@@ -54,7 +54,12 @@ import {
   toCreateRequest,
   toUpdateRequest,
 } from '../form-values';
-import { useCreateAgent, useFetchAgent, useUpdateAgent } from '../hooks';
+import {
+  useActiveAgentOptions,
+  useCreateAgent,
+  useFetchAgent,
+  useUpdateAgent,
+} from '../hooks';
 import { isKnownModel, MODEL_PROVIDERS, modelsByProvider } from '../models';
 import {
   API_PATH_TO_FIELD,
@@ -65,6 +70,7 @@ import {
   type AgentFormField,
   type AgentFormValues,
 } from '../schemas';
+import { TOOLS } from '../tools';
 import { FieldMessage } from './field-message';
 import { SchedulePreview } from './schedule-preview';
 import { TimeZoneCombobox } from './time-zone-combobox';
@@ -81,8 +87,10 @@ const FIELD_ORDER: AgentFormField[] = [
   'description',
   'instructions',
   'model',
+  'tools',
   'cronExpression',
   'cronTimezone',
+  'agentTriggerTargetId',
 ];
 
 export const CRON_SHORTCUTS = [
@@ -137,10 +145,36 @@ export function AgentForm({ agent }: AgentFormProps) {
     formState: { errors, isDirty, isSubmitting },
   } = form;
 
-  const [cronEnabled, cronExpression, cronTimezone, instructions] = useWatch({
+  const [
+    cronEnabled,
+    cronExpression,
+    cronTimezone,
+    instructions,
+    agentTriggerEnabled,
+  ] = useWatch({
     control,
-    name: ['cronEnabled', 'cronExpression', 'cronTimezone', 'instructions'],
+    name: [
+      'cronEnabled',
+      'cronExpression',
+      'cronTimezone',
+      'instructions',
+      'agentTriggerEnabled',
+    ],
   });
+
+  // Agentes ativos para o trigger Agent (só carrega quando ligado).
+  const targetOptions = useActiveAgentOptions(agentTriggerEnabled);
+  const chainTargets = useMemo(() => {
+    const options = (targetOptions.data ?? [])
+      .filter((option) => option.id !== agent?.id)
+      .map((option) => ({ ...option, archived: false }));
+    // Alvo salvo que foi arquivado: aparece marcado, sem poder ser escolhido de novo.
+    const saved = agent?.triggers.agent.target;
+    if (saved && !options.some((option) => option.id === saved.id)) {
+      options.push({ id: saved.id, name: saved.name, archived: true });
+    }
+    return options;
+  }, [targetOptions.data, agent]);
 
   // Modelo fora da lista: o Select abre vazio já com o erro (RF17.1).
   useEffect(() => {
@@ -430,8 +464,53 @@ export function AgentForm({ agent }: AgentFormProps) {
         </FormSection>
 
         <FormSection
+          title="Ferramentas"
+          description="O que o agente pode usar durante a execução, além do modelo. Mudar as ferramentas cria uma nova versão."
+        >
+          <Controller
+            control={control}
+            name="tools"
+            render={({ field }) => (
+              <div
+                role="group"
+                aria-label="Ferramentas"
+                className="flex flex-col gap-5"
+              >
+                {TOOLS.map((tool) => {
+                  const id = `agent-tool-${tool.id}`;
+                  const checked = field.value.includes(tool.id);
+                  return (
+                    <Field key={tool.id} orientation="horizontal">
+                      <Switch
+                        id={id}
+                        checked={checked}
+                        onCheckedChange={(on) =>
+                          field.onChange(
+                            on
+                              ? [...field.value, tool.id]
+                              : field.value.filter((item) => item !== tool.id),
+                          )
+                        }
+                        onBlur={field.onBlur}
+                        aria-describedby={`${id}-description`}
+                      />
+                      <FieldContent>
+                        <FieldLabel htmlFor={id}>{tool.label}</FieldLabel>
+                        <FieldDescription id={`${id}-description`}>
+                          {tool.description}
+                        </FieldDescription>
+                      </FieldContent>
+                    </Field>
+                  );
+                })}
+              </div>
+            )}
+          />
+        </FormSection>
+
+        <FormSection
           title="Como o agente roda"
-          description="Defina se ele pode ser executado manualmente e se roda sozinho em uma agenda."
+          description="Defina se ele pode ser executado manualmente, se roda sozinho em uma agenda e se dispara outro agente ao terminar."
         >
           <Controller
             control={control}
@@ -583,6 +662,101 @@ export function AgentForm({ agent }: AgentFormProps) {
                   )}
                 </div>
               </div>
+            </div>
+          )}
+
+          <Controller
+            control={control}
+            name="agentTriggerEnabled"
+            render={({ field }) => (
+              <Field orientation="horizontal">
+                <Switch
+                  id="agent-chain"
+                  name={field.name}
+                  checked={field.value}
+                  onCheckedChange={field.onChange}
+                  onBlur={field.onBlur}
+                  ref={field.ref}
+                  aria-describedby="agent-chain-description"
+                  aria-controls="agent-chain-target-panel"
+                  aria-expanded={field.value}
+                />
+                <FieldContent>
+                  <FieldLabel htmlFor="agent-chain">
+                    Disparar outro agente ao terminar
+                  </FieldLabel>
+                  <FieldDescription id="agent-chain-description">
+                    Quando uma execução termina com sucesso, o agente escolhido
+                    roda em seguida, recebendo a saída como entrada.
+                  </FieldDescription>
+                </FieldContent>
+              </Field>
+            )}
+          />
+
+          {agentTriggerEnabled && (
+            <div
+              id="agent-chain-target-panel"
+              className="rounded-xl border bg-canvas/60 p-4 animate-in fade-in-0 slide-in-from-top-1 duration-200 md:p-5"
+            >
+              <Controller
+                control={control}
+                name="agentTriggerTargetId"
+                render={({ field, fieldState }) => (
+                  <Field data-invalid={fieldState.invalid || undefined}>
+                    <FieldLabel htmlFor="agent-chain-target">
+                      Agente a executar ao final
+                    </FieldLabel>
+                    <Select
+                      name={field.name}
+                      value={field.value || undefined}
+                      onValueChange={field.onChange}
+                      disabled={targetOptions.isPending}
+                    >
+                      <SelectTrigger
+                        id="agent-chain-target"
+                        ref={field.ref}
+                        onBlur={field.onBlur}
+                        className="w-full sm:w-80"
+                        aria-invalid={fieldState.invalid || undefined}
+                        aria-describedby="agent-chain-target-help agent-chain-target-error"
+                      >
+                        <SelectValue
+                          placeholder={
+                            targetOptions.isPending
+                              ? 'Carregando agentes…'
+                              : 'Escolha um agente ativo…'
+                          }
+                        />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {chainTargets.map((option) => (
+                          <SelectItem
+                            key={option.id}
+                            value={option.id}
+                            disabled={option.archived}
+                          >
+                            {option.archived
+                              ? `${option.name} (arquivado)`
+                              : option.name}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                    <FieldDescription id="agent-chain-target-help">
+                      {targetOptions.isError
+                        ? 'Não foi possível carregar os agentes. Recarregue a página.'
+                        : chainTargets.length === 0 && !targetOptions.isPending
+                          ? 'Nenhum outro agente ativo. Crie um agente para poder encadear.'
+                          : 'Lista os agentes ativos, exceto este.'}
+                    </FieldDescription>
+                    <FieldMessage
+                      id="agent-chain-target-error"
+                      message={fieldState.error?.message}
+                    />
+                  </Field>
+                )}
+              />
             </div>
           )}
         </FormSection>

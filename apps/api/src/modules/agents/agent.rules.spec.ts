@@ -24,10 +24,12 @@ const savedAgent: StoredAgent = {
   instructions: 'Resuma.',
   model: 'anthropic/claude-sonnet-5-5',
   currentVersion: 1,
+  tools: [],
   currentVersionId: '11111111-1111-4111-8111-111111111111',
   triggers: {
     endpoint: { enabled: true },
     cron: { enabled: false, expression: null, timezone: 'UTC' },
+    agent: { enabled: false, targetAgentId: null, target: null },
   },
   createdAt: new Date('2026-12-05T12:00:00Z'),
   updatedAt: new Date('2026-12-05T12:00:00Z'),
@@ -40,9 +42,11 @@ describe('agent.rules', () => {
       expect(resolveCreate(baseInput)).toEqual({
         ...baseInput,
         description: '',
+        tools: [],
         triggers: {
           endpoint: { enabled: true },
           cron: { enabled: false, expression: null, timezone: 'UTC' },
+          agent: { enabled: false, targetAgentId: null },
         },
       });
     });
@@ -119,6 +123,7 @@ describe('agent.rules', () => {
       expect(draft.triggers).toEqual({
         endpoint: { enabled: false },
         cron: savedAgent.triggers.cron,
+        agent: { enabled: false, targetAgentId: null },
       });
       expect(draft.instructions).toBe(savedAgent.instructions);
     });
@@ -218,5 +223,65 @@ describe('agent.rules', () => {
       expect(runnableFor(savedAgent, hasKey).manual).toBe(false);
       expect(hasKey).toHaveBeenCalledWith('anthropic');
     });
+  });
+});
+
+describe('tools e trigger Agent', () => {
+  it('normaliza as tools e recusa ids fora do catálogo', () => {
+    const draft = resolveCreate({
+      ...baseInput,
+      tools: ['shell', 'cursor', 'shell'],
+    });
+    expect(draft.tools).toEqual(['cursor', 'shell']);
+    expect(
+      validateDraft(resolveCreate({ ...baseInput, tools: ['ftp'] })).map(
+        (i) => i.path,
+      ),
+    ).toEqual(['tools']);
+  });
+
+  it('mudar as tools cria nova versão; reordenar não', () => {
+    const withTools = { ...savedAgent, tools: ['cursor', 'shell'] };
+    expect(
+      createsNewVersion(withTools, {
+        ...withTools,
+        tools: ['shell', 'cursor'],
+      }),
+    ).toBe(false);
+    expect(
+      createsNewVersion(withTools, { ...withTools, tools: ['cursor'] }),
+    ).toBe(true);
+  });
+
+  it('trigger Agent ligado exige o agente alvo', () => {
+    const draft = resolveCreate({
+      ...baseInput,
+      triggers: { agent: { enabled: true } },
+    });
+    expect(validateDraft(draft).map((i) => i.path)).toEqual([
+      'triggers.agent.targetAgentId',
+    ]);
+  });
+
+  it('mergeUpdate aceita null para limpar o alvo e preserva o resto', () => {
+    const chained = {
+      ...savedAgent,
+      triggers: {
+        ...savedAgent.triggers,
+        agent: {
+          enabled: false,
+          targetAgentId: '22222222-2222-4222-8222-222222222222',
+          target: null,
+        },
+      },
+    };
+    expect(mergeUpdate(chained, { name: 'x' }).triggers.agent).toEqual({
+      enabled: false,
+      targetAgentId: '22222222-2222-4222-8222-222222222222',
+    });
+    expect(
+      mergeUpdate(chained, { triggers: { agent: { targetAgentId: null } } })
+        .triggers.agent.targetAgentId,
+    ).toBeNull();
   });
 });

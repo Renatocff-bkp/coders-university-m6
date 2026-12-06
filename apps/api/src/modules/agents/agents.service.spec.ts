@@ -11,6 +11,12 @@ import type { AgentRegistry } from '../../shared/mastra/agent.registry.js';
 import type { ProviderKeys } from '../../shared/mastra/provider-keys.js';
 import { AgentsService } from './agents.service.js';
 
+const draftTriggers = {
+  endpoint: { enabled: true },
+  cron: { enabled: false, expression: null, timezone: 'UTC' },
+  agent: { enabled: false, targetAgentId: null },
+};
+
 const agent: StoredAgent = {
   id: '6f1c2c1e-0f0a-4a8e-9d4b-2b1f0c3d4e5f',
   name: 'Resumidor',
@@ -19,10 +25,12 @@ const agent: StoredAgent = {
   instructions: 'Resuma.',
   model: 'anthropic/claude-sonnet-5-5',
   currentVersion: 1,
+  tools: [],
   currentVersionId: '11111111-1111-4111-8111-111111111111',
   triggers: {
     endpoint: { enabled: true },
     cron: { enabled: false, expression: null, timezone: 'UTC' },
+    agent: { enabled: false, targetAgentId: null, target: null },
   },
   createdAt: new Date(),
   updatedAt: new Date(),
@@ -73,7 +81,8 @@ describe('AgentsService', () => {
       expect(repository.create).toHaveBeenCalledWith(
         expect.objectContaining({
           description: '',
-          triggers: agent.triggers,
+          tools: [],
+          triggers: draftTriggers,
         }),
       );
     });
@@ -143,7 +152,8 @@ describe('AgentsService', () => {
         description: agent.description,
         instructions: 'Novas',
         model: agent.model,
-        triggers: agent.triggers,
+        tools: [],
+        triggers: draftTriggers,
       });
     });
 
@@ -297,5 +307,47 @@ describe('AgentsService', () => {
       providerKeys.has.mockReturnValue(false);
       expect(service.runtimeBlocker(agent)).toBe('provider_key_missing');
     });
+  });
+});
+
+describe('AgentsService – trigger Agent', () => {
+  const targetId = '33333333-3333-4333-8333-333333333333';
+
+  it('recusa alvo arquivado ou inexistente', async () => {
+    const { repository, service } = setup();
+    repository.findById.mockResolvedValue({ ...agent, status: 'archived' });
+    await expect(
+      service.create({
+        name: 'A',
+        instructions: 'x',
+        model: 'anthropic/claude-sonnet-5-5',
+        triggers: { agent: { enabled: true, targetAgentId: targetId } },
+      }),
+    ).rejects.toBeInstanceOf(AgentValidationError);
+    expect(repository.create).not.toHaveBeenCalled();
+  });
+
+  it('recusa o próprio agente como alvo', async () => {
+    const { repository, service } = setup();
+    repository.findById.mockResolvedValue(agent);
+    await expect(
+      service.update(agent.id, {
+        triggers: { agent: { enabled: true, targetAgentId: agent.id } },
+      }),
+    ).rejects.toBeInstanceOf(AgentValidationError);
+    expect(repository.update).not.toHaveBeenCalled();
+  });
+
+  it('aceita alvo ativo', async () => {
+    const { repository, service } = setup();
+    repository.findById.mockResolvedValue({ ...agent, id: targetId });
+    repository.create.mockResolvedValue(agent);
+    await service.create({
+      name: 'A',
+      instructions: 'x',
+      model: 'anthropic/claude-sonnet-5-5',
+      triggers: { agent: { enabled: true, targetAgentId: targetId } },
+    });
+    expect(repository.create).toHaveBeenCalled();
   });
 });

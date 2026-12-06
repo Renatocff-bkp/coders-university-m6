@@ -17,6 +17,13 @@ export function fixtureId(n: number): string {
   return `00000000-0000-4000-8000-${hex}`;
 }
 
+/** Trigger Agent desligado (padrão da API). */
+export const NO_AGENT_TRIGGER: Agent['triggers']['agent'] = {
+  enabled: false,
+  targetAgentId: null,
+  target: null,
+};
+
 export function makeAgent(overrides: Partial<Agent> = {}): Agent {
   sequence += 1;
   const id = overrides.id ?? fixtureId(1000 + sequence);
@@ -30,8 +37,10 @@ export function makeAgent(overrides: Partial<Agent> = {}): Agent {
     triggers: {
       endpoint: { enabled: true },
       cron: { enabled: false, expression: null, timezone: 'UTC' },
+      agent: NO_AGENT_TRIGGER,
     },
     currentVersion: 1,
+    tools: [],
     runnable: { manual: true, reason: null },
     createdAt: BASE_DATE,
     updatedAt: BASE_DATE,
@@ -86,6 +95,7 @@ export const scheduledAgent = makeAgent({
       expression: '0 9 * * 1-5',
       timezone: 'America/Sao_Paulo',
     },
+    agent: NO_AGENT_TRIGGER,
   },
 });
 
@@ -123,6 +133,7 @@ export const pausedScheduleAgent = makeAgent({
       expression: '30 2 * * *',
       timezone: 'Europe/Lisbon',
     },
+    agent: NO_AGENT_TRIGGER,
   },
 });
 

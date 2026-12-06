@@ -1,7 +1,7 @@
 // Fixtures de execuções e versões (contrato da spec 002). Compartilhadas pelos
 // testes de componente (MSW) e pelos E2E (Playwright `page.route`).
 import type { Agent, AgentVersion } from '../../features/agents/types';
-import type { Run, RunSummary } from '../../features/runs/types';
+import type { Run, RunStep, RunSummary } from '../../features/runs/types';
 import { BASE_DATE, fixtureId, scheduledAgent } from './agents';
 
 /** Preços (USD por 1M tokens) iguais aos da API, para o custo simulado. */
@@ -52,6 +52,8 @@ export function makeRun(agent: Agent, overrides: Partial<Run> = {}): Run {
     costUsd: costOf(agent.model, inputTokens, outputTokens),
     durationMs: 4_820,
     scheduledFor: null,
+    parentRunId: null,
+    chainDepth: 0,
     createdAt,
     startedAt: createdAt,
     finishedAt: createdAt,
@@ -60,18 +62,39 @@ export function makeRun(agent: Agent, overrides: Partial<Run> = {}): Run {
     finishReason: 'stop',
     model: agent.model,
     agent: { id: agent.id, name: agent.name },
-    steps: [
-      {
-        index: 0,
-        type: 'model',
-        text: MOCK_OUTPUT,
-        inputTokens,
-        outputTokens,
-        finishReason: 'stop',
-      },
-    ],
+    steps: loopSteps(MOCK_OUTPUT, inputTokens, outputTokens),
   };
   return { ...base, ...overrides };
+}
+
+/** Passos de uma Run pelo loop que responde na primeira volta. */
+export function loopSteps(
+  answer: string,
+  inputTokens: number,
+  outputTokens: number,
+): RunStep[] {
+  return [
+    {
+      index: 0,
+      type: 'perception',
+      phase: 'perceive',
+      iteration: 1,
+      text: 'Volta 1 de 8. Ferramentas: nenhuma. Histórico: vazio.',
+      inputTokens: null,
+      outputTokens: null,
+      finishReason: null,
+    },
+    {
+      index: 1,
+      type: 'model',
+      phase: 'reason',
+      iteration: 1,
+      text: `Resposta final: ${answer}`,
+      inputTokens,
+      outputTokens,
+      finishReason: 'stop',
+    },
+  ];
 }
 
 export function toSummary(run: Run): RunSummary {
@@ -132,6 +155,7 @@ export function versionsOf(agent: Agent): AgentVersion[] {
     return {
       number,
       model: current ? agent.model : 'anthropic/claude-haiku-5-5',
+      tools: current ? [...agent.tools] : [],
       instructions: current
         ? agent.instructions
         : `Instruções da versão ${number}: resuma os pull requests abertos em português.`,

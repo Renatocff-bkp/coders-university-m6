@@ -25,6 +25,7 @@ import {
 import type {
   Agent,
   AgentChange,
+  AgentDraft,
   AgentPage,
   AgentVersion,
   AgentVersionPage,
@@ -61,6 +62,7 @@ export class AgentsService implements OnModuleDestroy {
   async create(input: CreateAgentInput): Promise<Agent> {
     const draft = resolveCreate(input);
     assertValidDraft(draft);
+    await this.assertValidTarget(draft);
     const created = await this.repository.create(draft);
     this.changes.next({ agentId: created.id, kind: 'created' });
     return this.withRunnable(created);
@@ -94,6 +96,7 @@ export class AgentsService implements OnModuleDestroy {
     }
     const draft = mergeUpdate(current, input);
     assertValidDraft(draft);
+    await this.assertValidTarget(draft, current);
 
     const updated = await this.repository.update(id, draft);
     if (!updated) {
@@ -164,6 +167,40 @@ export class AgentsService implements OnModuleDestroy {
       instructions: agent.instructions,
       model: agent.model,
     });
+  }
+
+  /**
+   * O alvo do trigger "Agent" precisa existir, estar ativo e não ser o próprio
+   * agente. Só é verificado quando o trigger está ligado e o alvo ou o estado
+   * mudou: arquivar o alvo depois não trava edições não relacionadas.
+   */
+  private async assertValidTarget(
+    draft: AgentDraft,
+    current?: StoredAgent,
+  ): Promise<void> {
+    const { enabled, targetAgentId } = draft.triggers.agent;
+    if (!enabled || targetAgentId === null) {
+      return;
+    }
+    if (
+      current &&
+      current.triggers.agent.enabled &&
+      current.triggers.agent.targetAgentId === targetAgentId
+    ) {
+      return;
+    }
+    const path = 'triggers.agent.targetAgentId';
+    if (current?.id === targetAgentId) {
+      throw new AgentValidationError([
+        { path, message: 'um agente não pode disparar a si mesmo' },
+      ]);
+    }
+    const target = await this.repository.findById(targetAgentId);
+    if (!target || target.status !== 'active') {
+      throw new AgentValidationError([
+        { path, message: 'escolha um agente ativo para disparar' },
+      ]);
+    }
   }
 
   private async getStored(id: string): Promise<StoredAgent> {

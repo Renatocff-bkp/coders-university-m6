@@ -1,4 +1,5 @@
 import { ALLOWED_MODELS } from '../../../../../../shared/mastra/models.js';
+import { AGENT_TOOL_IDS } from '../../../../../../shared/mastra/tools/tool-catalog.js';
 import { AGENT_STATUS_FILTERS } from '../../../../agent.types.js';
 import { z } from './zod.js';
 
@@ -19,9 +20,22 @@ const cronTriggerSchema = z.strictObject({
     .meta({ description: 'Timezone IANA (padrão UTC)', example: 'UTC' }),
 });
 
+const agentTriggerSchema = z
+  .strictObject({
+    enabled: z.boolean().optional(),
+    targetAgentId: z.uuid().nullable().optional().meta({
+      description: 'Agente ativo disparado ao fim de cada Run com sucesso',
+    }),
+  })
+  .meta({
+    description:
+      'Trigger Agent: ao terminar com sucesso, dispara outro agente com a saída como entrada',
+  });
+
 const triggersSchema = z.strictObject({
   endpoint: endpointTriggerSchema.optional(),
   cron: cronTriggerSchema.optional(),
+  agent: agentTriggerSchema.optional(),
 });
 
 export const createAgentSchema = z
@@ -31,6 +45,14 @@ export const createAgentSchema = z
     instructions: z.string().min(1).max(20_000),
     // A regra (lista permitida) é do domínio; o enum aqui só documenta.
     model: z.string().meta({ enum: [...ALLOWED_MODELS] }),
+    tools: z
+      .array(z.string())
+      .max(AGENT_TOOL_IDS.length * 2)
+      .optional()
+      .meta({
+        description: 'Tools habilitadas (cursor, shell, google_search)',
+        example: ['google_search'],
+      }),
     triggers: triggersSchema.optional(),
   })
   .meta({ id: 'CreateAgentRequest' });

@@ -26,6 +26,7 @@ import {
 } from '@/lib/format';
 
 import { RunOrigin } from '../components/run-origin';
+import { RunSteps } from '../components/run-steps';
 import {
   RUN_STATUS_LABELS,
   RunStatusBadge,
@@ -116,6 +117,14 @@ function RunDetail({ run }: { run: Run }) {
             scheduledFor={run.scheduledFor}
             timeZone={agent.data?.triggers.cron.timezone}
           />
+          {run.parentRunId && (
+            <Link
+              to={`/runs/${run.parentRunId}`}
+              className="text-primary underline-offset-4 hover:underline focus-visible:underline focus-visible:outline-none"
+            >
+              Execução que disparou esta
+            </Link>
+          )}
           <Link
             to={`/agents/${run.agent.id}`}
             className="font-medium text-primary underline-offset-4 hover:underline focus-visible:underline focus-visible:outline-none"
@@ -173,36 +182,7 @@ function RunDetail({ run }: { run: Run }) {
             </section>
           )}
 
-          {run.steps.length > 0 && (
-            <section aria-labelledby="run-steps">
-              <h2 id="run-steps" className="mb-3 text-xl font-semibold">
-                Passos
-              </h2>
-              <ol className="flex flex-col gap-2">
-                {run.steps.map((step) => (
-                  <li key={step.index} className="rounded-xl border bg-card">
-                    <details>
-                      <summary className="flex cursor-pointer flex-wrap items-center gap-x-3 gap-y-1 px-4 py-3 text-sm outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50">
-                        <span className="font-medium tabular-nums">
-                          Passo {step.index + 1}
-                        </span>
-                        <span className="text-muted-foreground">
-                          {STEP_LABELS[step.type]}
-                        </span>
-                        <span className="text-muted-foreground tabular-nums">
-                          {formatTokens(step.inputTokens)} entrada ·{' '}
-                          {formatTokens(step.outputTokens)} saída
-                        </span>
-                      </summary>
-                      <div className="border-t px-4 py-3 text-sm whitespace-pre-wrap break-words [overflow-wrap:anywhere]">
-                        {step.text || '—'}
-                      </div>
-                    </details>
-                  </li>
-                ))}
-              </ol>
-            </section>
-          )}
+          {run.steps.length > 0 && <RunSteps steps={run.steps} />}
         </div>
 
         <aside
@@ -239,13 +219,6 @@ function RunDetail({ run }: { run: Run }) {
     </>
   );
 }
-
-const STEP_LABELS: Record<Run['steps'][number]['type'], string> = {
-  model: 'Modelo',
-  tool_call: 'Chamada de ferramenta',
-  tool_result: 'Resultado de ferramenta',
-  error: 'Erro',
-};
 
 function RailItem({ term, children }: { term: string; children: ReactNode }) {
   return (

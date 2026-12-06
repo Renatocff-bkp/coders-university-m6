@@ -9,7 +9,7 @@ export const RUN_STATUSES = [
 ] as const;
 export type RunStatus = (typeof RUN_STATUSES)[number];
 
-export const RUN_TRIGGERS = ['manual', 'cron'] as const;
+export const RUN_TRIGGERS = ['manual', 'cron', 'agent'] as const;
 export type RunTrigger = (typeof RUN_TRIGGERS)[number];
 
 export const ACTIVE_RUN_STATUSES = ['queued', 'running'] as const;
@@ -28,6 +28,10 @@ interface RunBase {
   costUsd: number | null;
   durationMs: number | null;
   scheduledFor: Date | null;
+  /** Run que disparou esta (trigger `agent`). */
+  parentRunId: string | null;
+  /** Posição na cadeia de agentes (0 = Run iniciada fora de uma cadeia). */
+  chainDepth: number;
   createdAt: Date;
   startedAt: Date | null;
   finishedAt: Date | null;
@@ -38,9 +42,24 @@ export interface RunSummary extends RunBase {
   outputPreview: string | null;
 }
 
+export const RUN_STEP_TYPES = [
+  'perception',
+  'model',
+  'tool_call',
+  'tool_result',
+  'error',
+] as const;
+
+export const LOOP_PHASES = ['perceive', 'reason', 'act', 'observe'] as const;
+export type LoopPhase = (typeof LOOP_PHASES)[number];
+
 export interface RunStep {
   index: number;
-  type: 'model' | 'tool_call' | 'tool_result' | 'error';
+  type: (typeof RUN_STEP_TYPES)[number];
+  /** Fase do loop do agente; nulo em passos anteriores ao loop. */
+  phase: LoopPhase | null;
+  /** Volta do loop, a partir de 1; nulo em passos anteriores ao loop. */
+  iteration: number | null;
   text: string;
   inputTokens: number | null;
   outputTokens: number | null;
@@ -71,7 +90,14 @@ export interface RunExecution {
   agentName: string;
   trigger: RunTrigger;
   input: string;
-  version: { id: string; number: number; instructions: string; model: string };
+  version: {
+    id: string;
+    number: number;
+    instructions: string;
+    model: string;
+    tools: string[];
+  };
+  chainDepth: number;
   startedAt: Date;
 }
 
@@ -102,4 +128,21 @@ export interface NewCronRun extends NewRun {
   scheduledFor: Date;
   /** Preenchido quando o disparo já nasce `failed` (RF10). */
   error: string | null;
+}
+
+export interface NewAgentTriggeredRun extends NewRun {
+  trigger: 'agent';
+  parentRunId: string;
+  chainDepth: number;
+  /** Preenchido quando a Run já nasce `failed` (alvo sem modelo ou chave). */
+  error: string | null;
+}
+
+/** Fim de uma Run desta instância, para quem reage (trigger `agent`). */
+export interface RunCompletion {
+  runId: string;
+  agentId: string;
+  status: 'succeeded' | 'failed';
+  output: string | null;
+  chainDepth: number;
 }
