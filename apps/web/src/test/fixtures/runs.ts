@@ -1,7 +1,13 @@
 // Fixtures de execuções e versões (contrato da spec 002). Compartilhadas pelos
 // testes de componente (MSW) e pelos E2E (Playwright `page.route`).
 import type { Agent, AgentVersion } from '../../features/agents/types';
-import type { Run, RunStep, RunSummary } from '../../features/runs/types';
+import type {
+  Run,
+  RunStep,
+  RunQuestion,
+  RunSummary,
+  RunTransition,
+} from '../../features/runs/types';
 import { BASE_DATE, fixtureId, scheduledAgent } from './agents';
 
 /** Preços (USD por 1M tokens) iguais aos da API, para o custo simulado. */
@@ -63,8 +69,55 @@ export function makeRun(agent: Agent, overrides: Partial<Run> = {}): Run {
     model: agent.model,
     agent: { id: agent.id, name: agent.name },
     steps: loopSteps(MOCK_OUTPUT, inputTokens, outputTokens),
+    ...completedLoop('Execute sua tarefa conforme as suas instruções.'),
+    questions: [],
+    parentRun: null,
+    handoffs: [],
   };
   return { ...base, ...overrides };
+}
+
+/** Perguntas abertas de uma Run que espera o usuário (rodada 1). */
+export const OPEN_QUESTIONS: RunQuestion[] = [
+  {
+    round: 1,
+    index: 0,
+    question: 'Qual banco de dados o script deve usar?',
+    options: ['PostgreSQL', 'MySQL', 'SQLite'],
+    answer: null,
+    answeredAt: null,
+  },
+  {
+    round: 1,
+    index: 1,
+    question: 'Qual o nome da tabela principal?',
+    options: [],
+    answer: null,
+    answeredAt: null,
+  },
+];
+
+/** Run pausada: o agente perguntou e espera a resposta na tela. */
+export function makeWaitingRun(
+  agent: Agent,
+  overrides: Partial<Run> = {},
+): Run {
+  return makeRun(agent, {
+    status: 'waiting_input',
+    output: null,
+    finishReason: null,
+    finishedAt: null,
+    durationMs: null,
+    loop: {
+      state: 'waiting_user',
+      objective: 'Gerar o script SQL',
+      goalStatus: 'in_progress',
+      progress: 'Falta saber o banco e a tabela.',
+    },
+    transitions: [],
+    questions: OPEN_QUESTIONS.map((question) => ({ ...question })),
+    ...overrides,
+  });
 }
 
 /** Passos de uma Run pelo loop que responde na primeira volta. */
@@ -97,6 +150,50 @@ export function loopSteps(
   ];
 }
 
+/** Estado final e transições de uma execução que respondeu na primeira volta. */
+export function completedLoop(
+  objective: string,
+): Pick<Run, 'loop' | 'transitions'> {
+  const transition = (
+    index: number,
+    from: RunTransition['from'],
+    to: RunTransition['to'],
+    event: RunTransition['event'],
+    reason: string,
+  ): RunTransition => ({ index, from, to, event, iteration: 1, reason });
+  return {
+    loop: {
+      state: 'completed',
+      objective,
+      goalStatus: 'achieved',
+      progress: 'Resumo entregue com os pontos principais.',
+    },
+    transitions: [
+      transition(
+        0,
+        'idle',
+        'perceiving',
+        'start',
+        'Início: perceber a tarefa e o objetivo.',
+      ),
+      transition(
+        1,
+        'perceiving',
+        'reasoning',
+        'perceived',
+        'Percepção pronta: decidir o próximo passo.',
+      ),
+      transition(
+        2,
+        'reasoning',
+        'completed',
+        'answered',
+        'Objetivo alcançado: resposta final.',
+      ),
+    ],
+  };
+}
+
 export function toSummary(run: Run): RunSummary {
   const {
     input,
@@ -115,8 +212,14 @@ export function toSummary(run: Run): RunSummary {
   };
 }
 
+/** Igual ao da API: espaços colapsados, quebras mantidas, até 160. */
 function preview(text: string): string {
-  const flat = text.replace(/\s+/g, ' ').trim();
+  const flat = text
+    .split(/\r?\n/)
+    .map((line) => line.replace(/\s+/g, ' ').trim())
+    .join('\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
   return flat.length > 160 ? `${flat.slice(0, 159)}…` : flat;
 }
 
@@ -141,6 +244,8 @@ export const scheduledAgentRuns: Run[] = [
     costUsd: null,
     durationMs: 812,
     steps: [],
+    loop: null,
+    transitions: [],
     version: 2,
     createdAt: '2026-11-30T15:10:00.000Z',
     input: 'Resuma só os PRs do time de pagamentos.',
@@ -156,6 +261,9 @@ export function versionsOf(agent: Agent): AgentVersion[] {
       number,
       model: current ? agent.model : 'anthropic/claude-haiku-5-5',
       tools: current ? [...agent.tools] : [],
+      objective: current ? agent.objective : '',
+      temperature: current ? agent.temperature : null,
+      executionMode: current ? agent.executionMode : 'loop',
       instructions: current
         ? agent.instructions
         : `Instruções da versão ${number}: resuma os pull requests abertos em português.`,

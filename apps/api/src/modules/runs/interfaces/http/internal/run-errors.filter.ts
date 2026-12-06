@@ -7,8 +7,10 @@ import {
 import type { Response } from 'express';
 
 import {
+  RunAnswersInvalidError,
   RunDomainError,
   RunNotFoundError,
+  RunNotWaitingError,
   RunRefusedError,
 } from '../../../run.errors.js';
 
@@ -28,6 +30,12 @@ export function toRunHttp(error: RunDomainError): {
 } {
   if (error instanceof RunNotFoundError) {
     return httpError(HttpStatus.NOT_FOUND, 'Not Found', error.message);
+  }
+  if (error instanceof RunNotWaitingError) {
+    return httpError(HttpStatus.CONFLICT, 'Conflict', error.message);
+  }
+  if (error instanceof RunAnswersInvalidError) {
+    return httpError(HttpStatus.BAD_REQUEST, 'Bad Request', error.message);
   }
   if (error instanceof RunRefusedError) {
     const { status, body } = httpError(

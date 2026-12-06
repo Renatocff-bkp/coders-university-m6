@@ -1,6 +1,9 @@
 import { z } from '../../../../../agents/interfaces/http/internal/dto/zod.js';
 import {
+  GOAL_STATUSES,
   LOOP_PHASES,
+  LOOP_STATES,
+  LOOP_TRANSITION_EVENTS,
   RUN_STATUSES,
   RUN_STEP_TYPES,
   RUN_TRIGGERS,
@@ -54,6 +57,64 @@ export const runStepResponseSchema = z
   })
   .meta({ id: 'RunStep' });
 
+export const runLoopResponseSchema = z
+  .object({
+    state: z.enum(LOOP_STATES).meta({
+      description:
+        'Estado atual da máquina do loop (ao vivo enquanto a Run roda)',
+    }),
+    objective: z.string().meta({ description: 'O que conta como terminado' }),
+    goalStatus: z.enum(GOAL_STATUSES),
+    progress: z.string().meta({
+      description:
+        'Resumo do que já foi feito e do que falta, segundo o modelo',
+    }),
+  })
+  .meta({ id: 'RunLoop' });
+
+export const runTransitionResponseSchema = z
+  .object({
+    index: z.number().int().min(0),
+    from: z.enum(LOOP_STATES),
+    to: z.enum(LOOP_STATES),
+    event: z.enum(LOOP_TRANSITION_EVENTS),
+    iteration: z.number().int().min(0),
+    reason: z.string(),
+  })
+  .meta({ id: 'RunTransition' });
+
+export const runQuestionResponseSchema = z
+  .object({
+    round: z.number().int().min(1),
+    index: z.number().int().min(0),
+    question: z.string(),
+    options: z.array(z.string()).meta({
+      description: 'Sugestões; o usuário pode responder com outro texto',
+    }),
+    answer: z.string().nullable(),
+    answeredAt: z.iso.datetime().nullable(),
+  })
+  .meta({ id: 'RunQuestion' });
+
+const agentRefSchema = z.object({ id: z.uuid(), name: z.string() });
+
+export const runHandoffResponseSchema = z
+  .object({
+    runId: z.uuid().meta({ description: 'Execução do agente acionado' }),
+    agent: agentRefSchema,
+    status: z.enum(RUN_STATUSES),
+    input: z.string().meta({ description: 'O que foi enviado ao agente' }),
+    output: z
+      .string()
+      .nullable()
+      .meta({ description: 'O que o agente devolveu (nulo até terminar)' }),
+    error: z.string().nullable(),
+    createdAt: z.iso.datetime(),
+    startedAt: z.iso.datetime().nullable(),
+    finishedAt: z.iso.datetime().nullable(),
+  })
+  .meta({ id: 'RunHandoff' });
+
 export const runResponseSchema = z
   .object({
     ...runBaseShape,
@@ -64,6 +125,22 @@ export const runResponseSchema = z
     model: z.string(),
     agent: z.object({ id: z.uuid(), name: z.string() }),
     steps: z.array(runStepResponseSchema),
+    loop: runLoopResponseSchema.nullable().meta({
+      description: 'Nulo em Runs anteriores ao loop ou que ainda não começaram',
+    }),
+    transitions: z.array(runTransitionResponseSchema),
+    questions: z.array(runQuestionResponseSchema).meta({
+      description:
+        'Perguntas do agente ao usuário (pendentes quando status = waiting_input)',
+    }),
+    parentRun: z
+      .object({ id: z.uuid(), agent: agentRefSchema })
+      .nullable()
+      .meta({ description: 'Execução que acionou esta (trigger agent)' }),
+    handoffs: z.array(runHandoffResponseSchema).meta({
+      description:
+        'Agentes acionados por esta execução: entrada enviada e o que devolveram',
+    }),
   })
   .meta({ id: 'Run' });
 

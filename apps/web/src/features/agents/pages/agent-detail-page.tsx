@@ -1,3 +1,4 @@
+import { cn } from '@/lib/utils';
 import { ArchiveIcon, EllipsisIcon, PencilIcon } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import { Link, Outlet, useOutletContext, useParams } from 'react-router';
@@ -31,7 +32,7 @@ import { SchedulePreview } from '../components/schedule-preview';
 import { ToolList } from '../components/tool-list';
 import { useAgent } from '../hooks';
 import { isKnownModel } from '../models';
-import type { Agent } from '../types';
+import { EXECUTION_MODE_LABELS, formatTemperature, type Agent } from '../types';
 
 /** O que as abas recebem do layout do detalhe. */
 export interface AgentOutletContext {
@@ -193,6 +194,16 @@ function AgentConfig({ agent }: { agent: Agent }) {
         <div className="max-w-[68ch] font-serif text-[17px] leading-[1.65] whitespace-pre-wrap break-words text-foreground [overflow-wrap:anywhere]">
           {agent.instructions}
         </div>
+        <h3 className="mt-10 mb-2 text-base font-semibold">Objetivo</h3>
+        <p
+          className={cn(
+            'max-w-[68ch] whitespace-pre-wrap break-words [overflow-wrap:anywhere]',
+            !agent.objective && 'text-muted-foreground',
+          )}
+        >
+          {agent.objective ||
+            'Sem objetivo definido: a entrada de cada execução é o objetivo.'}
+        </p>
       </section>
 
       <aside
@@ -209,8 +220,29 @@ function AgentConfig({ agent }: { agent: Agent }) {
               </p>
             )}
           </RailItem>
+          <RailItem term="Temperatura">
+            <span
+              className={cn(
+                'tabular-nums',
+                agent.temperature === null && 'text-muted-foreground',
+              )}
+            >
+              {formatTemperature(agent.temperature)}
+            </span>
+          </RailItem>
+          <RailItem term="Modo de execução">
+            <span className="font-medium">
+              {EXECUTION_MODE_LABELS[agent.executionMode]}
+            </span>
+          </RailItem>
           <RailItem term="Ferramentas">
             <ToolList tools={agent.tools} />
+            {agent.executionMode === 'single_shot' &&
+              agent.tools.length > 0 && (
+                <p className="mt-1 text-xs text-muted-foreground">
+                  Não usadas no modo single shot.
+                </p>
+              )}
           </RailItem>
           <RailItem term="Versão">
             <Link

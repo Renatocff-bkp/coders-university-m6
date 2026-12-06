@@ -21,6 +21,7 @@ import {
 import {
   AUTH_ERROR,
   costOf,
+  completedLoop,
   loopSteps,
   makeRun,
   MOCK_OUTPUT,
@@ -81,6 +82,7 @@ export class MockAgentsDb {
     this.nextRunOutcome = 'succeeded';
     this.holdRuns = false;
     this.created = 0;
+    this.answers.clear();
   }
 
   find(id: string) {
@@ -93,6 +95,10 @@ export class MockAgentsDb {
 
   handle(request: MockRequest): MockResponse {
     const { method, path } = request;
+    const answersMatch = /^\/runs\/([^/]+)\/answers\/?$/.exec(path);
+    if (answersMatch && method === 'POST') {
+      return this.answerRun(decodeURIComponent(answersMatch[1]), request.body);
+    }
     const runMatch = /^\/runs\/([^/]+)\/?$/.exec(path);
     if (runMatch) {
       if (method !== 'GET') return { status: 404, body: errorBodies.notFound };
@@ -269,9 +275,56 @@ export class MockAgentsDb {
       startedAt: null,
       finishedAt: null,
       steps: [],
+      loop: null,
+      transitions: [],
+      questions: [],
+      parentRun: null,
+      handoffs: [],
     });
     this.runs.unshift(run);
     return { status: 202, body: toSummary(run) };
+  }
+
+  /** Respostas recebidas por Run, para os testes conferirem. */
+  answers = new Map<string, string[]>();
+
+  private answerRun(id: string, body: unknown): MockResponse {
+    const run = this.findRun(id);
+    if (!run) return { status: 404, body: errorBodies.notFound };
+    if (run.status !== 'waiting_input') {
+      return {
+        status: 409,
+        body: {
+          statusCode: 409,
+          error: 'Conflict',
+          message: 'A execução não está esperando respostas.',
+        },
+      };
+    }
+    const answers = (body as { answers?: unknown } | undefined)?.answers;
+    const open = run.questions.filter((question) => question.answer === null);
+    if (
+      !Array.isArray(answers) ||
+      answers.length !== open.length ||
+      answers.some((answer) => typeof answer !== 'string' || !answer.trim())
+    ) {
+      return {
+        status: 400,
+        body: errorBodies.badRequest([
+          { path: 'answers', message: 'Responda todas as perguntas.' },
+        ]),
+      };
+    }
+    const now = new Date().toISOString();
+    open.forEach((question, i) =>
+      Object.assign(question, {
+        answer: (answers[i] as string).trim(),
+        answeredAt: now,
+      }),
+    );
+    this.answers.set(id, answers as string[]);
+    Object.assign(run, { status: 'queued' });
+    return { status: 202, body: run };
   }
 
   private getRun(id: string): MockResponse {
@@ -328,6 +381,7 @@ export class MockAgentsDb {
       finishedAt: now,
       durationMs,
       steps: loopSteps(MOCK_OUTPUT, inputTokens, outputTokens),
+      ...completedLoop(run.input),
     });
   }
 
@@ -365,6 +419,9 @@ export class MockAgentsDb {
       description: body.description ?? '',
       status: 'active',
       instructions: body.instructions,
+      objective: (body.objective ?? '').trim(),
+      temperature: body.temperature ?? null,
+      executionMode: body.executionMode ?? 'loop',
       model: body.model,
       currentVersion: 1,
       tools: [...(body.tools ?? [])],
@@ -399,7 +456,14 @@ export class MockAgentsDb {
     const instructions = body.instructions ?? agent.instructions;
     const model = body.model ?? agent.model;
     const tools = body.tools ?? agent.tools;
+    const objective = body.objective?.trim() ?? agent.objective;
+    const temperature =
+      body.temperature === undefined ? agent.temperature : body.temperature;
+    const executionMode = body.executionMode ?? agent.executionMode;
     const newVersion =
+      objective !== agent.objective ||
+      temperature !== agent.temperature ||
+      executionMode !== agent.executionMode ||
       instructions.trim() !== agent.instructions.trim() ||
       model !== agent.model ||
       tools.join(',') !== agent.tools.join(',');
@@ -411,6 +475,9 @@ export class MockAgentsDb {
       instructions,
       model,
       tools: [...tools],
+      objective,
+      temperature,
+      executionMode,
       currentVersion: agent.currentVersion + (newVersion ? 1 : 0),
       triggers: {
         endpoint: {
@@ -441,6 +508,9 @@ export class MockAgentsDb {
         instructions,
         model,
         tools: [...tools],
+        objective,
+        temperature,
+        executionMode,
         createdAt: agent.updatedAt,
         current: true,
       });

@@ -5,7 +5,12 @@ import { AgentArchivedError } from '../agents/agent.errors.js';
 import type { PageQuery } from '../agents/agent.types.js';
 import { AgentsService } from '../agents/agents.service.js';
 import { Clock } from './run.clock.js';
-import { RunNotFoundError, RunRefusedError } from './run.errors.js';
+import {
+  RunAnswersInvalidError,
+  RunNotFoundError,
+  RunNotWaitingError,
+  RunRefusedError,
+} from './run.errors.js';
 import { RunExecutor } from './run.executor.js';
 import {
   agentTriggerInput,
@@ -201,6 +206,51 @@ export class RunsService {
   async list(agentId: string, page: PageQuery): Promise<RunPage> {
     await this.agents.get(agentId);
     return this.repository.list(agentId, page);
+  }
+
+  /**
+   * Respostas às perguntas do agente, na ordem em que foram feitas. A Run
+   * volta para a fila e o loop continua de onde parou.
+   */
+  async answer(runId: string, answers: string[]): Promise<Run> {
+    const run = await this.get(runId);
+    if (run.status !== 'waiting_input') {
+      throw new RunNotWaitingError(runId);
+    }
+    const lastRound = Math.max(0, ...run.questions.map((q) => q.round));
+    const pending = run.questions.filter(
+      (question) => question.round === lastRound,
+    );
+    const cleaned = answers.map((answer) => answer.trim());
+    if (cleaned.length !== pending.length) {
+      throw new RunAnswersInvalidError(
+        `Responda as ${pending.length} perguntas (recebidas ${cleaned.length}).`,
+      );
+    }
+    const blank = cleaned.findIndex((answer) => answer.length === 0);
+    if (blank !== -1) {
+      throw new RunAnswersInvalidError(
+        `A resposta da pergunta ${blank + 1} está vazia.`,
+      );
+    }
+    const saved = await this.repository.answer(
+      runId,
+      cleaned,
+      this.clock.now(),
+    );
+    if (!saved) {
+      throw new RunNotWaitingError(runId);
+    }
+    this.logger.log({
+      msg: 'run.transition',
+      runId,
+      agentId: run.agentId,
+      status: 'queued',
+      reason: 'answered',
+      round: lastRound,
+    });
+    this.executor.enqueue(runId);
+    return this.get(runId);
   }
 
   async get(runId: string): Promise<Run> {

@@ -64,6 +64,11 @@ import { isKnownModel, MODEL_PROVIDERS, modelsByProvider } from '../models';
 import {
   API_PATH_TO_FIELD,
   createAgentFormSchema,
+  EXECUTION_MODES,
+  EXECUTION_MODE_LABELS,
+  TEMPERATURE_MAX,
+  TEMPERATURE_MIN,
+  type ExecutionMode,
   INSTRUCTIONS_MAX,
   isFormFieldPath,
   type Agent,
@@ -81,12 +86,21 @@ const NETWORK_ERROR =
   'Não foi possível salvar. Verifique sua conexão e tente de novo.';
 const UNAVAILABLE_MODEL = 'Escolha um modelo disponível.';
 
+const MODE_DESCRIPTIONS: Record<ExecutionMode, string> = {
+  loop: 'Trabalha em voltas (perceber, raciocinar, agir, observar) até cumprir o objetivo. Usa ferramentas e pode fazer perguntas.',
+  single_shot:
+    'Uma chamada ao modelo com as instruções e a entrada. Mais rápido e barato, sem ferramentas nem perguntas.',
+};
+
 /** Ordem dos campos no formulário: o foco vai para o primeiro com erro. */
 const FIELD_ORDER: AgentFormField[] = [
   'name',
   'description',
   'instructions',
+  'executionMode',
+  'objective',
   'model',
+  'temperature',
   'tools',
   'cronExpression',
   'cronTimezone',
@@ -151,6 +165,7 @@ export function AgentForm({ agent }: AgentFormProps) {
     cronTimezone,
     instructions,
     agentTriggerEnabled,
+    executionMode,
   ] = useWatch({
     control,
     name: [
@@ -159,6 +174,7 @@ export function AgentForm({ agent }: AgentFormProps) {
       'cronTimezone',
       'instructions',
       'agentTriggerEnabled',
+      'executionMode',
     ],
   });
 
@@ -413,6 +429,85 @@ export function AgentForm({ agent }: AgentFormProps) {
         </FormSection>
 
         <FormSection
+          title="Modo de execução"
+          description="Como o agente trabalha em cada execução. Mudar o modo cria uma nova versão."
+        >
+          <Controller
+            control={control}
+            name="executionMode"
+            render={({ field }) => (
+              <div
+                role="radiogroup"
+                aria-label="Modo de execução"
+                className="grid gap-3 sm:grid-cols-2"
+              >
+                {EXECUTION_MODES.map((mode) => {
+                  const checked = field.value === mode;
+                  return (
+                    <label
+                      key={mode}
+                      className={cn(
+                        'grid cursor-pointer grid-cols-[auto_1fr] gap-x-3 gap-y-1 rounded-xl border bg-card p-4 transition-colors hover:bg-accent has-focus-visible:ring-[3px] has-focus-visible:ring-ring/50',
+                        checked &&
+                          'border-primary bg-primary/5 hover:bg-primary/5',
+                      )}
+                    >
+                      <input
+                        type="radio"
+                        name={field.name}
+                        value={mode}
+                        checked={checked}
+                        onChange={() => field.onChange(mode)}
+                        onBlur={field.onBlur}
+                        ref={checked ? field.ref : undefined}
+                        aria-describedby={`agent-mode-${mode}-description`}
+                        className="row-span-2 mt-0.5 size-4 shrink-0 accent-primary focus-visible:outline-none"
+                      />
+                      <span className="font-medium">
+                        {EXECUTION_MODE_LABELS[mode]}
+                      </span>
+                      <span
+                        id={`agent-mode-${mode}-description`}
+                        className="text-sm text-muted-foreground"
+                      >
+                        {MODE_DESCRIPTIONS[mode]}
+                      </span>
+                    </label>
+                  );
+                })}
+              </div>
+            )}
+          />
+        </FormSection>
+
+        <FormSection
+          title="Objetivo"
+          description="O que conta como terminado. O agente trabalha em voltas (perceber, raciocinar, agir, observar) até alcançar o objetivo ou concluir que ele é impossível. Em branco, a entrada da execução é o objetivo."
+        >
+          <Field data-invalid={!!errors.objective || undefined}>
+            <FieldLabel htmlFor="agent-objective">
+              Objetivo{' '}
+              <span className="font-normal text-muted-foreground">
+                (opcional)
+              </span>
+            </FieldLabel>
+            <Textarea
+              id="agent-objective"
+              autoComplete="off"
+              className="min-h-24"
+              placeholder="Ex.: Entregar um resumo com os 3 pull requests mais urgentes e o motivo de cada um."
+              aria-invalid={!!errors.objective || undefined}
+              aria-describedby="agent-objective-error"
+              {...register('objective')}
+            />
+            <FieldMessage
+              id="agent-objective-error"
+              message={errors.objective?.message}
+            />
+          </Field>
+        </FormSection>
+
+        <FormSection
           title="Modelo"
           description="O modelo de linguagem que executa o agente."
         >
@@ -461,12 +556,45 @@ export function AgentForm({ agent }: AgentFormProps) {
               </Field>
             )}
           />
+          <Field data-invalid={!!errors.temperature || undefined}>
+            <FieldLabel htmlFor="agent-temperature">
+              Temperatura{' '}
+              <span className="font-normal text-muted-foreground">
+                (opcional)
+              </span>
+            </FieldLabel>
+            <Input
+              id="agent-temperature"
+              inputMode="decimal"
+              autoComplete="off"
+              className="w-full sm:w-32 tabular-nums"
+              placeholder="Padrão"
+              aria-invalid={!!errors.temperature || undefined}
+              aria-describedby="agent-temperature-description agent-temperature-error"
+              {...register('temperature')}
+            />
+            <FieldDescription id="agent-temperature-description">
+              De {TEMPERATURE_MIN} a {TEMPERATURE_MAX}. Mais baixa, respostas
+              mais previsíveis; mais alta, mais variadas. Vazio usa o padrão do
+              provedor. Alguns modelos de raciocínio ignoram a temperatura.
+            </FieldDescription>
+            <FieldMessage
+              id="agent-temperature-error"
+              message={errors.temperature?.message}
+            />
+          </Field>
         </FormSection>
 
         <FormSection
           title="Ferramentas"
           description="O que o agente pode usar durante a execução, além do modelo. Mudar as ferramentas cria uma nova versão."
         >
+          {executionMode === 'single_shot' && (
+            <p className="text-sm text-muted-foreground">
+              No modo single shot o agente não usa ferramentas: as escolhidas
+              ficam salvas e voltam a valer no modo loop.
+            </p>
+          )}
           <Controller
             control={control}
             name="tools"

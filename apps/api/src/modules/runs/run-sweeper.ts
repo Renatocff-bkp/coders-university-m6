@@ -12,14 +12,20 @@ import { INTERRUPTED_MESSAGE } from './run.rules.js';
 import { RUNS_CONFIG, type RunsConfig } from './runs.config.js';
 import { RunsRepository } from './runs.repository.js';
 
-export const SWEEP_INTERVAL_MS = 60_000;
+export const SWEEP_INTERVAL_MS = 15_000;
+/**
+ * Sem pulso há mais que isto, a Run é órfã: a instância que a executava morreu
+ * sem desligar (o pulso é a cada HEARTBEAT_INTERVAL_MS = 10 s).
+ */
+export const HEARTBEAT_STALE_MS = 45_000;
 /** Folga além do timeout antes de considerar uma Run `running` órfã. */
 export const SWEEP_GRACE_MS = 60_000;
 
 /**
- * Varredura de Runs órfãs (RF20), no boot e a cada 60 s, em todas as
- * instâncias. Só encerra o que passou muito do prazo, e a atualização é
- * condicional ao status: uma Run que terminou no meio fica como terminou.
+ * Varredura de Runs órfãs (RF20), no boot e a cada 15 s, em todas as
+ * instâncias. Encerra o que parou de pulsar ou passou muito do prazo, e a
+ * atualização é condicional ao status: uma Run que terminou no meio fica como
+ * terminou.
  */
 @Injectable()
 export class RunSweeper
@@ -51,6 +57,7 @@ export class RunSweeper
   async sweep(now: Date = this.clock.now()): Promise<string[]> {
     try {
       const ids = await this.repository.failOrphans({
+        staleBefore: new Date(now.getTime() - HEARTBEAT_STALE_MS),
         runningBefore: new Date(
           now.getTime() - this.config.timeoutMs - SWEEP_GRACE_MS,
         ),

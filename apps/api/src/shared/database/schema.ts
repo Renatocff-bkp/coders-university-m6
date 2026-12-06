@@ -6,6 +6,7 @@ import {
   check,
   index,
   integer,
+  jsonb,
   numeric,
   pgEnum,
   pgTable,
@@ -17,6 +18,9 @@ import {
 } from 'drizzle-orm/pg-core';
 
 export const agentStatus = pgEnum('agent_status', ['active', 'archived']);
+
+/** Como a versão executa: pelo loop (com tools e perguntas) ou numa chamada só. */
+export const executionMode = pgEnum('execution_mode', ['loop', 'single_shot']);
 
 const timestamps = {
   createdAt: timestamp('created_at', { withTimezone: true })
@@ -115,6 +119,15 @@ export const agentVersions = pgTable(
       .array()
       .notNull()
       .default(sql`'{}'::text[]`),
+    /** O que conta como terminado no loop; '' = a entrada da Run é o objetivo. */
+    objective: text('objective').notNull().default(''),
+    /** Temperatura do modelo (0 a 2); nula = padrão do provedor. */
+    temperature: numeric('temperature', {
+      precision: 3,
+      scale: 2,
+      mode: 'number',
+    }),
+    executionMode: executionMode('execution_mode').notNull().default('loop'),
     createdAt: timestamp('created_at', { withTimezone: true })
       .notNull()
       .defaultNow(),
@@ -126,12 +139,17 @@ export const agentVersions = pgTable(
       table.number,
     ),
     check('agent_versions_number_positive', sql`${table.number} >= 1`),
+    check(
+      'agent_versions_temperature_range',
+      sql`${table.temperature} IS NULL OR (${table.temperature} >= 0 AND ${table.temperature} <= 2)`,
+    ),
   ],
 );
 
 export const runStatus = pgEnum('run_status', [
   'queued',
   'running',
+  'waiting_input',
   'succeeded',
   'failed',
   'cancelled',
@@ -143,6 +161,36 @@ export const loopPhase = pgEnum('loop_phase', [
   'reason',
   'act',
   'observe',
+]);
+/** Estado da máquina do loop (src/shared/agent-loop/loop-state-machine.ts). */
+export const loopState = pgEnum('loop_state', [
+  'idle',
+  'perceiving',
+  'reasoning',
+  'acting',
+  'observing',
+  'waiting_user',
+  'completed',
+  'stopped',
+  'failed',
+]);
+export const goalStatus = pgEnum('goal_status', [
+  'pending',
+  'in_progress',
+  'achieved',
+  'blocked',
+]);
+export const loopTransitionEvent = pgEnum('loop_transition_event', [
+  'start',
+  'iterate',
+  'perceived',
+  'tool_chosen',
+  'answered',
+  'forced_stop',
+  'acted',
+  'asked',
+  'resumed',
+  'error',
 ]);
 export const runStepType = pgEnum('run_step_type', [
   'perception',
@@ -179,11 +227,27 @@ export const runs = pgTable(
       onDelete: 'set null',
     }),
     chainDepth: integer('chain_depth').notNull().default(0),
+    // Loop do agente: estado atual (ao vivo durante a execução), objetivo e
+    // andamento. Nulos em Runs anteriores ao loop ou que ainda não começaram.
+    loopState: loopState('loop_state'),
+    objective: text('objective'),
+    goalStatus: goalStatus('goal_status'),
+    goalProgress: text('goal_progress'),
+    // Pausa para perguntas: o que o loop precisa para continuar (JSON opaco).
+    loopCheckpoint: jsonb('loop_checkpoint'),
+    // Quando entrou na fila pela última vez (criação ou retomada): a varredura
+    // de órfãs usa este campo, não `created_at`.
+    queuedAt: timestamp('queued_at', { withTimezone: true })
+      .notNull()
+      .defaultNow(),
     createdAt: timestamp('created_at', { withTimezone: true })
       .notNull()
       .defaultNow(),
     startedAt: timestamp('started_at', { withTimezone: true }),
     finishedAt: timestamp('finished_at', { withTimezone: true }),
+    // Pulso da instância que executa (fila ou rodando): sem pulso recente, a
+    // varredura encerra a Run como órfã (processo morto sem desligar).
+    heartbeatAt: timestamp('heartbeat_at', { withTimezone: true }),
     durationMs: integer('duration_ms'),
   },
   (table) => [
@@ -239,8 +303,66 @@ export const runSteps = pgTable(
   ],
 );
 
+/** Transição da máquina de estados do loop numa execução. */
+export const runTransitions = pgTable(
+  'run_transitions',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    runId: uuid('run_id')
+      .notNull()
+      .references(() => runs.id, { onDelete: 'cascade' }),
+    index: integer('index').notNull(),
+    fromState: loopState('from_state').notNull(),
+    toState: loopState('to_state').notNull(),
+    event: loopTransitionEvent('event').notNull(),
+    iteration: integer('iteration').notNull(),
+    reason: text('reason').notNull().default(''),
+    createdAt: timestamp('created_at', { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    uniqueIndex('run_transitions_run_id_index_unique').on(
+      table.runId,
+      table.index,
+    ),
+  ],
+);
+
+/** Pergunta do agente ao usuário numa Run pausada, e a resposta. */
+export const runQuestions = pgTable(
+  'run_questions',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    runId: uuid('run_id')
+      .notNull()
+      .references(() => runs.id, { onDelete: 'cascade' }),
+    round: integer('round').notNull(),
+    index: integer('index').notNull(),
+    question: text('question').notNull(),
+    options: text('options')
+      .array()
+      .notNull()
+      .default(sql`'{}'::text[]`),
+    answer: text('answer'),
+    answeredAt: timestamp('answered_at', { withTimezone: true }),
+    createdAt: timestamp('created_at', { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    uniqueIndex('run_questions_run_id_round_index_unique').on(
+      table.runId,
+      table.round,
+      table.index,
+    ),
+  ],
+);
+
 export type AgentRow = typeof agents.$inferSelect;
 export type AgentConfigRow = typeof agentConfigs.$inferSelect;
 export type AgentVersionRow = typeof agentVersions.$inferSelect;
 export type RunRow = typeof runs.$inferSelect;
 export type RunStepRow = typeof runSteps.$inferSelect;
+export type RunTransitionRow = typeof runTransitions.$inferSelect;
+export type RunQuestionRow = typeof runQuestions.$inferSelect;

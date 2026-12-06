@@ -25,6 +25,9 @@ const savedAgent: StoredAgent = {
   model: 'anthropic/claude-sonnet-5-5',
   currentVersion: 1,
   tools: [],
+  objective: '',
+  temperature: null,
+  executionMode: 'loop',
   currentVersionId: '11111111-1111-4111-8111-111111111111',
   triggers: {
     endpoint: { enabled: true },
@@ -43,6 +46,9 @@ describe('agent.rules', () => {
         ...baseInput,
         description: '',
         tools: [],
+        objective: '',
+        temperature: null,
+        executionMode: 'loop',
         triggers: {
           endpoint: { enabled: true },
           cron: { enabled: false, expression: null, timezone: 'UTC' },
@@ -283,5 +289,42 @@ describe('tools e trigger Agent', () => {
       mergeUpdate(chained, { triggers: { agent: { targetAgentId: null } } })
         .triggers.agent.targetAgentId,
     ).toBeNull();
+  });
+});
+
+describe('temperatura e modo de execução', () => {
+  it('padrões: temperatura do provedor e loop', () => {
+    expect(resolveCreate(baseInput)).toMatchObject({
+      temperature: null,
+      executionMode: 'loop',
+    });
+    expect(
+      resolveCreate({
+        ...baseInput,
+        temperature: 0.7,
+        executionMode: 'single_shot',
+      }),
+    ).toMatchObject({ temperature: 0.7, executionMode: 'single_shot' });
+  });
+
+  it('edição mantém o que não veio e null volta ao padrão', () => {
+    const tuned = { ...savedAgent, temperature: 0.3 };
+    expect(mergeUpdate(tuned, { name: 'Outro' })).toMatchObject({
+      temperature: 0.3,
+      executionMode: 'loop',
+    });
+    expect(mergeUpdate(tuned, { temperature: null }).temperature).toBeNull();
+  });
+
+  it('mudar temperatura ou modo cria nova versão', () => {
+    expect(
+      createsNewVersion(savedAgent, { ...savedAgent, temperature: 0.2 }),
+    ).toBe(true);
+    expect(
+      createsNewVersion(savedAgent, {
+        ...savedAgent,
+        executionMode: 'single_shot',
+      }),
+    ).toBe(true);
   });
 });

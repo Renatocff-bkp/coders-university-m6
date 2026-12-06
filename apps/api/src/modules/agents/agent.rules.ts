@@ -10,13 +10,14 @@ import {
   normalizeToolIds,
 } from '../../shared/mastra/tools/tool-catalog.js';
 import { AgentValidationError, type ValidationIssue } from './agent.errors.js';
-import type {
-  AgentDraft,
-  AgentRunnable,
-  RunnableReason,
-  StoredAgent,
-  CreateAgentInput,
-  UpdateAgentInput,
+import {
+  DEFAULT_EXECUTION_MODE,
+  type AgentDraft,
+  type AgentRunnable,
+  type RunnableReason,
+  type StoredAgent,
+  type CreateAgentInput,
+  type UpdateAgentInput,
 } from './agent.types.js';
 
 export const DEFAULT_TIMEZONE = 'UTC';
@@ -49,6 +50,9 @@ export function resolveCreate(input: CreateAgentInput): AgentDraft {
     instructions: input.instructions,
     model: input.model,
     tools: normalizeToolIds(input.tools ?? []),
+    objective: (input.objective ?? '').trim(),
+    temperature: input.temperature ?? null,
+    executionMode: input.executionMode ?? DEFAULT_EXECUTION_MODE,
     triggers: {
       endpoint: { enabled: input.triggers?.endpoint?.enabled ?? true },
       cron: {
@@ -78,6 +82,13 @@ export function mergeUpdate(
     model: input.model ?? current.model,
     tools:
       input.tools === undefined ? current.tools : normalizeToolIds(input.tools),
+    objective:
+      input.objective === undefined
+        ? current.objective
+        : input.objective.trim(),
+    temperature:
+      input.temperature === undefined ? current.temperature : input.temperature,
+    executionMode: input.executionMode ?? current.executionMode,
     triggers: {
       endpoint: {
         enabled:
@@ -173,17 +184,29 @@ function normalizeExpression(expression: string | undefined) {
   return expression === undefined ? undefined : expression.trim();
 }
 
+type VersionedFields =
+  | 'instructions'
+  | 'model'
+  | 'tools'
+  | 'objective'
+  | 'temperature'
+  | 'executionMode';
+
 /**
- * Uma edição cria nova versão quando muda o modelo, as tools ou as instruções (ignorando
+ * Uma edição cria nova versão quando muda o que afeta a execução: modelo,
+ * tools, objetivo, temperatura, modo de execução ou instruções (ignorando
  * espaços nas pontas). Nome, descrição e triggers não versionam (spec 002, D3).
  */
 export function createsNewVersion(
-  current: Pick<StoredAgent, 'instructions' | 'model' | 'tools'>,
-  draft: Pick<AgentDraft, 'instructions' | 'model' | 'tools'>,
+  current: Pick<StoredAgent, VersionedFields>,
+  draft: Pick<AgentDraft, VersionedFields>,
 ): boolean {
   return (
     draft.model !== current.model ||
+    draft.temperature !== current.temperature ||
+    draft.executionMode !== current.executionMode ||
     draft.instructions.trim() !== current.instructions.trim() ||
+    draft.objective.trim() !== current.objective.trim() ||
     normalizeToolIds(draft.tools).join(',') !==
       normalizeToolIds(current.tools).join(',')
   );

@@ -3,12 +3,14 @@ import {
   Inject,
   Injectable,
   Logger,
+  type OnApplicationBootstrap,
 } from '@nestjs/common';
 
 import {
   AGENT_RUNNER,
   AgentRunError,
   maskSecrets,
+  type AgentRunProgress,
   type AgentRunResult,
   type AgentRunner,
 } from '../../shared/mastra/agent-runner.js';
@@ -24,6 +26,9 @@ import { RunsRepository } from './runs.repository.js';
 /** Motivo do abort quando a instância está desligando (não é timeout). */
 const SHUTDOWN = Symbol('shutdown');
 
+/** Intervalo do pulso das Runs desta instância (ver RunSweeper). */
+export const HEARTBEAT_INTERVAL_MS = 10_000;
+
 /**
  * Executa as Runs criadas por esta instância (RF11): fila FIFO em memória com
  * no máximo `RUN_MAX_CONCURRENCY` execuções ao mesmo tempo, timeout por
@@ -31,13 +36,16 @@ const SHUTDOWN = Symbol('shutdown');
  * nunca entram aqui; se uma instância cai, a varredura (RF20) as encerra.
  */
 @Injectable()
-export class RunExecutor implements BeforeApplicationShutdown {
+export class RunExecutor
+  implements OnApplicationBootstrap, BeforeApplicationShutdown
+{
   private readonly logger = new Logger(RunExecutor.name);
   private readonly queue: string[] = [];
   private readonly inflight = new Map<string, AbortController>();
   private readonly tasks = new Set<Promise<void>>();
   private stopping = false;
   private completionHandler?: RunCompletionHandler;
+  private heartbeatTimer?: NodeJS.Timeout;
 
   constructor(
     private readonly repository: RunsRepository,
@@ -74,12 +82,40 @@ export class RunExecutor implements BeforeApplicationShutdown {
     }
   }
 
+  onApplicationBootstrap(): void {
+    if (!this.config.timersEnabled) {
+      return;
+    }
+    this.heartbeatTimer = setInterval(
+      () => void this.heartbeat(),
+      HEARTBEAT_INTERVAL_MS,
+    );
+    this.heartbeatTimer.unref();
+  }
+
+  /**
+   * Marca as Runs desta instância (na fila ou rodando) como vivas. Se o
+   * processo morrer sem desligar, o pulso para e a varredura as encerra.
+   */
+  async heartbeat(): Promise<void> {
+    const runIds = [...this.inflight.keys(), ...this.queue];
+    try {
+      await this.repository.heartbeat(runIds, this.clock.now());
+    } catch (error) {
+      this.logger.warn({
+        msg: 'run.heartbeat_failed',
+        error: maskSecrets(String(error)),
+      });
+    }
+  }
+
   /**
    * Antes de fechar o pool do banco: aborta o que está rodando e marca como
    * interrompido o que estava rodando ou na fila desta instância.
    */
   async beforeApplicationShutdown(): Promise<void> {
     this.stopping = true;
+    clearInterval(this.heartbeatTimer);
     const queued = this.queue.splice(0);
     for (const controller of this.inflight.values()) {
       controller.abort(SHUTDOWN);
@@ -140,6 +176,26 @@ export class RunExecutor implements BeforeApplicationShutdown {
       () => controller.abort(new Error('timeout')),
       this.config.timeoutMs,
     );
+    // Estado atual do loop gravado ao vivo, em ordem, sem bloquear a execução.
+    let progress: Promise<void> = Promise.resolve();
+    const onProgress = (update: AgentRunProgress) => {
+      progress = progress
+        .then(() =>
+          this.repository.updateLoop(runId, {
+            state: update.state,
+            objective: update.objective,
+            goalStatus: update.goalStatus,
+            progress: update.progress,
+          }),
+        )
+        .catch((error: unknown) => {
+          this.logger.warn({
+            msg: 'run.loop_update_failed',
+            runId,
+            error: maskSecrets(String(error)),
+          });
+        });
+    };
     let outcome: RunOutcome;
     try {
       const result = await abortable(
@@ -149,6 +205,8 @@ export class RunExecutor implements BeforeApplicationShutdown {
           version: execution.version,
           input: execution.input,
           signal: controller.signal,
+          onProgress,
+          resume: execution.resume ?? undefined,
         }),
         controller.signal,
       );
@@ -158,10 +216,16 @@ export class RunExecutor implements BeforeApplicationShutdown {
     } finally {
       clearTimeout(timer);
     }
+    await progress;
 
     const saved = await this.repository.finish(runId, outcome);
     if (!saved) {
       this.logger.warn({ msg: 'run.finish_skipped', runId });
+      return;
+    }
+    if (outcome.pause) {
+      // Pausada esperando o usuário: não terminou, não dispara o trigger Agent.
+      this.logTransition(execution, 'waiting_input', outcome);
       return;
     }
     this.logTransition(
@@ -257,13 +321,35 @@ export class RunExecutor implements BeforeApplicationShutdown {
         outputTokens: step.usage.outputTokens,
         finishReason: step.finishReason,
       })),
+      loop: result.loop
+        ? {
+            state: result.loop.state,
+            objective: result.loop.objective,
+            goalStatus: result.loop.goalStatus,
+            progress: result.loop.progress,
+          }
+        : null,
+      transitions: (result.loop?.transitions ?? []).map((transition) => ({
+        ...transition,
+      })),
+      // Só pausa quem terminou sem erro com perguntas.
+      pause:
+        error === null && result.pause
+          ? {
+              questions: result.pause.questions.map((question) => ({
+                question: question.question,
+                options: [...question.options],
+              })),
+              checkpoint: result.pause.checkpoint,
+            }
+          : null,
     };
   }
 
   /** Log estruturado da transição, sem entrada nem saída (RNF4). */
   private logTransition(
     execution: RunExecution,
-    status: 'running' | 'succeeded' | 'failed',
+    status: 'running' | 'waiting_input' | 'succeeded' | 'failed',
     outcome?: RunOutcome,
   ): void {
     this.logger.log({

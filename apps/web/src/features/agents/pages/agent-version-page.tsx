@@ -1,3 +1,4 @@
+import { cn } from '@/lib/utils';
 import { HistoryIcon } from 'lucide-react';
 import { Link, useParams } from 'react-router';
 
@@ -21,6 +22,7 @@ import { formatDateTime } from '@/lib/format';
 import { ModelName } from '../components/model-name';
 import { ToolList } from '../components/tool-list';
 import { useAgent, useAgentVersion } from '../hooks';
+import { EXECUTION_MODE_LABELS, formatTemperature } from '../types';
 
 /** Página de uma versão, só leitura (RF27). */
 export function AgentVersionPage() {
@@ -101,6 +103,16 @@ export function AgentVersionPage() {
               <span className="text-muted-foreground">Ferramentas:</span>
               <ToolList tools={query.data.tools} />
             </div>
+            <p className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm">
+              <span>
+                <span className="text-muted-foreground">Modo: </span>
+                {EXECUTION_MODE_LABELS[query.data.executionMode]}
+              </span>
+              <span className="tabular-nums">
+                <span className="text-muted-foreground">Temperatura: </span>
+                {formatTemperature(query.data.temperature)}
+              </span>
+            </p>
           </header>
           {!query.data.current && agent.data && (
             <Alert>
@@ -128,6 +140,16 @@ export function AgentVersionPage() {
             <div className="max-w-[68ch] font-serif text-[17px] leading-[1.65] whitespace-pre-wrap break-words text-foreground [overflow-wrap:anywhere]">
               {query.data.instructions}
             </div>
+            <h3 className="mt-10 mb-2 text-base font-semibold">Objetivo</h3>
+            <p
+              className={cn(
+                'max-w-[68ch] whitespace-pre-wrap break-words [overflow-wrap:anywhere]',
+                !query.data.objective && 'text-muted-foreground',
+              )}
+            >
+              {query.data.objective ||
+                'Sem objetivo definido: a entrada de cada execução é o objetivo.'}
+            </p>
           </section>
         </>
       )}

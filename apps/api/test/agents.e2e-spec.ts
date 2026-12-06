@@ -1,5 +1,5 @@
 // E2E dos endpoints internos de agentes. Precisam do Postgres do projeto no ar:
-// `bun run infra:up` e `bun run db:migrate`.
+// `bun run infra:up`. Rodam no banco `<nome>_test` (test/global-setup.e2e.ts).
 import { Test } from '@nestjs/testing';
 import type { INestApplication } from '@nestjs/common';
 import { sql } from 'drizzle-orm';
@@ -87,6 +87,9 @@ describe('Agents (e2e)', () => {
         model: validPayload.model,
         currentVersion: 1,
         tools: [],
+        objective: '',
+        temperature: null,
+        executionMode: 'loop',
         runnable: { manual: true, reason: null },
         triggers: { ...validPayload.triggers, agent: noAgentTrigger },
         createdAt: expect.any(String),
@@ -359,6 +362,9 @@ describe('Agents (e2e)', () => {
         instructions: 'x',
         model: 'openai/gpt-5.6-luna',
         tools: [],
+        objective: '',
+        temperature: null,
+        executionMode: 'loop',
         triggers: {
           endpoint: { enabled: true },
           cron: { enabled: true, expression: null, timezone: 'UTC' },

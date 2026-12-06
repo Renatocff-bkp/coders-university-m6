@@ -13,6 +13,12 @@ Nenhuma tarefa é considerada concluída sem que todos os comandos abaixo passem
 | E2E         | `bun run test:e2e`     | Testes end-to-end (`test/*.e2e-spec.ts`)    |
 | Build       | `bun run build`        | Build de produção sem erros                 |
 
+### Banco dos e2e
+
+Os e2e fazem `TRUNCATE` a cada caso, então rodam num banco próprio: `DATABASE_URL_TEST` ou, sem ela, o banco do `DATABASE_URL` com o sufixo `_test` (ex.: `postgres_test`). O `bun run test:e2e` cria esse banco se não existir e aplica as migrações nele; o banco de desenvolvimento não é tocado. Um nome sem `_test`, ou igual ao do desenvolvimento, faz a suíte recusar rodar.
+
+`bun run db:migrate` só aplica as migrações pendentes no banco do `DATABASE_URL`, sem apagar dados. Só o `bun run db:reset` recria o banco do zero.
+
 ## Formatação
 
 O lint não corrige formatação. Use o script dedicado:

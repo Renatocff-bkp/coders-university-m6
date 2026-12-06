@@ -1,5 +1,5 @@
 // E2E das versões de agente (spec 002, CA1–CA5). Precisam do Postgres do
-// projeto no ar: `bun run infra:up` e `bun run db:migrate`.
+// projeto no ar: `bun run infra:up`. Rodam no banco `<nome>_test`.
 import { Test } from '@nestjs/testing';
 import type { INestApplication } from '@nestjs/common';
 import { sql } from 'drizzle-orm';
@@ -70,6 +70,8 @@ describe('Agent versions (e2e)', () => {
           number: 1,
           model: payload.model,
           tools: [],
+          temperature: null,
+          executionMode: 'loop',
           current: true,
           createdAt: expect.any(String),
         },
@@ -175,7 +177,7 @@ describe('Agent versions (e2e)', () => {
     await http().get(`/agents/${agent.id}/versions?limit=101`).expect(400);
   });
 
-  it('CA5: o contrato de GET /agents/:id mantém os campos da 001 (+ tools)', async () => {
+  it('CA5: o contrato de GET /agents/:id mantém os campos da 001 (+ tools, objetivo, temperatura e modo)', async () => {
     const agent = await createAgent();
     const { body } = await http().get(`/agents/${agent.id}`).expect(200);
     expect(Object.keys(body).sort()).toEqual(
@@ -193,6 +195,9 @@ describe('Agent versions (e2e)', () => {
         'currentVersion',
         'runnable',
         'tools',
+        'objective',
+        'temperature',
+        'executionMode',
       ].sort(),
     );
   });

@@ -26,6 +26,9 @@ const agent: StoredAgent = {
   model: 'anthropic/claude-sonnet-5-5',
   currentVersion: 1,
   tools: [],
+  objective: '',
+  temperature: null,
+  executionMode: 'loop',
   currentVersionId: '11111111-1111-4111-8111-111111111111',
   triggers: {
     endpoint: { enabled: true },
@@ -82,6 +85,9 @@ describe('AgentsService', () => {
         expect.objectContaining({
           description: '',
           tools: [],
+          objective: '',
+          temperature: null,
+          executionMode: 'loop',
           triggers: draftTriggers,
         }),
       );
@@ -153,6 +159,9 @@ describe('AgentsService', () => {
         instructions: 'Novas',
         model: agent.model,
         tools: [],
+        objective: '',
+        temperature: null,
+        executionMode: 'loop',
         triggers: draftTriggers,
       });
     });

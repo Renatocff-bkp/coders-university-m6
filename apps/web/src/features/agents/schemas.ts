@@ -4,7 +4,16 @@ import { z } from 'zod';
 
 import { MODEL_IDS } from './models';
 import { TOOL_IDS } from './tools';
-import { DESCRIPTION_MAX, INSTRUCTIONS_MAX, NAME_MAX } from './types';
+import {
+  DESCRIPTION_MAX,
+  INSTRUCTIONS_MAX,
+  NAME_MAX,
+  EXECUTION_MODES,
+  OBJECTIVE_MAX,
+  parseTemperature,
+  TEMPERATURE_MAX,
+  TEMPERATURE_MIN,
+} from './types';
 
 export * from './types';
 
@@ -38,6 +47,23 @@ export function createAgentFormSchema(
           (value) => value.length <= INSTRUCTIONS_MAX,
           'As instruções passam do limite de 20.000 caracteres.',
         ),
+      objective: z
+        .string()
+        .trim()
+        .max(OBJECTIVE_MAX, `Use no máximo ${OBJECTIVE_MAX} caracteres.`),
+      temperature: z
+        .string()
+        .trim()
+        .refine((value) => {
+          if (value === '') return true;
+          const number = parseTemperature(value);
+          return (
+            number !== null &&
+            number >= TEMPERATURE_MIN &&
+            number <= TEMPERATURE_MAX
+          );
+        }, `Use um número de ${TEMPERATURE_MIN} a ${TEMPERATURE_MAX} (ex.: 0,7) ou deixe vazio.`),
+      executionMode: z.enum(EXECUTION_MODES),
       model: z.enum(MODEL_IDS, { error: 'Escolha um modelo disponível.' }),
       endpointEnabled: z.boolean(),
       cronEnabled: z.boolean(),

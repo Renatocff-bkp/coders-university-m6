@@ -27,9 +27,11 @@ import { InternalValidationPipe } from '../../../../agents/interfaces/http/inter
 import { RunsService } from '../../../runs.service.js';
 import {
   agentIdSchema,
+  answerRunSchema,
   createRunSchema,
   pageQuerySchema,
   runIdSchema,
+  type AnswerRunDto,
   type CreateRunDto,
   type PageQueryDto,
 } from './dto/run-request.dto.js';
@@ -91,6 +93,25 @@ export class RunsController {
     @Query({ schema: pageQuerySchema }) query: PageQueryDto,
   ): Promise<RunPageResponse> {
     return presentRunPage(await this.runs.list(agentId, query));
+  }
+
+  @Post('runs/:id/answers')
+  @HttpCode(HttpStatus.ACCEPTED)
+  @ApiOperation({
+    summary:
+      'Responde as perguntas do agente; a execução volta para a fila e continua',
+  })
+  @ApiAcceptedResponse({ standardSchema: runResponseSchema })
+  @ApiNotFoundResponse(errorResponse)
+  @ApiConflictResponse({
+    ...errorResponse,
+    description: 'A execução não está esperando respostas',
+  })
+  async answer(
+    @Param('id', { schema: runIdSchema }) runId: string,
+    @Body({ schema: answerRunSchema }) body: AnswerRunDto,
+  ): Promise<RunResponse> {
+    return presentRun(await this.runs.answer(runId, body.answers));
   }
 
   @Get('runs/:id')

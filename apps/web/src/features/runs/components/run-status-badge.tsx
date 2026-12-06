@@ -6,6 +6,7 @@ import type { RunStatus } from '../types';
 export const RUN_STATUS_LABELS: Record<RunStatus, string> = {
   queued: 'Na fila',
   running: 'Executando',
+  waiting_input: 'Aguardando resposta',
   succeeded: 'Concluída',
   failed: 'Falhou',
   cancelled: 'Cancelada',
@@ -14,6 +15,7 @@ export const RUN_STATUS_LABELS: Record<RunStatus, string> = {
 const VARIANTS = {
   queued: 'secondary',
   running: 'info',
+  waiting_input: 'outline',
   succeeded: 'success',
   failed: 'destructive',
   cancelled: 'outline',

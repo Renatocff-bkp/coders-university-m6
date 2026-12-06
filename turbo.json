@@ -20,7 +20,7 @@
     },
     "test:e2e": {
       "dependsOn": ["^build"],
-      "env": ["DATABASE_URL"],
+      "env": ["DATABASE_URL", "DATABASE_URL_TEST"],
       "cache": false
     },
     "dev": {

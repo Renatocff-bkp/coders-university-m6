@@ -7,8 +7,8 @@ import {
 
 import { PAGE_SIZE, pageToOffset } from '@/features/agents/search-params';
 
-import { createRun, getRun, listAgentRuns } from './api';
-import { isActiveRun } from './types';
+import { answerRun, createRun, getRun, listAgentRuns } from './api';
+import { isActiveRun, isTrackedRun } from './types';
 
 /** Intervalos de atualização enquanto há execução em andamento (RF25/RF26). */
 export const RUN_POLL_MS = 2_000;
@@ -43,7 +43,7 @@ export function useRun(id: string) {
     queryKey: runKeys.detail(id),
     queryFn: ({ signal }) => getRun(id, signal),
     refetchInterval: (query) =>
-      query.state.data && isActiveRun(query.state.data) ? RUN_POLL_MS : false,
+      query.state.data && isTrackedRun(query.state.data) ? RUN_POLL_MS : false,
   });
 }
 
@@ -54,5 +54,19 @@ export function useCreateRun(agentId: string) {
       createRun(agentId, input.trim() ? { input } : {}),
     onSuccess: () =>
       queryClient.invalidateQueries({ queryKey: runKeys.lists(agentId) }),
+  });
+}
+
+/** Responde as perguntas; a Run volta para a fila e a tela retoma a consulta. */
+export function useAnswerRun(runId: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (answers: string[]) => answerRun(runId, answers),
+    onSuccess: (run) => {
+      queryClient.setQueryData(runKeys.detail(runId), run);
+      return queryClient.invalidateQueries({
+        queryKey: runKeys.lists(run.agentId),
+      });
+    },
   });
 }

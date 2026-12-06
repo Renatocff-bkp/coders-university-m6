@@ -9,7 +9,7 @@ import {
   pausedScheduleAgent,
   scheduledAgent,
 } from '../../test/fixtures/agents';
-import { AUTH_ERROR } from '../../test/fixtures/runs';
+import { AUTH_ERROR, makeRun, makeWaitingRun } from '../../test/fixtures/runs';
 import { db } from '../../test/msw/handlers';
 import { renderApp } from '../../test/render';
 
@@ -184,6 +184,29 @@ describe('aba Execuções', () => {
     expect(document.title).toBe(`Execuções · ${scheduledAgent.name} — Agentes`);
   });
 
+  it('a entrada aparece em markdown compacto na tabela e completo na página', async () => {
+    const id = fixtureId(42_001);
+    db.runs.unshift(
+      makeRun(scheduledAgent, {
+        id,
+        createdAt: '2027-01-01T00:00:00.000Z',
+        input: '## Tarefa\n\nRevise o **PR 42** e rode `bun test`.',
+      }),
+    );
+    const { user } = renderApp(`/agents/${scheduledAgent.id}/runs`);
+    const row = (await screen.findByText('PR 42')).closest('tr')!;
+    expect(within(row).getByText('PR 42').tagName).toBe('STRONG');
+    expect(within(row).getByText('bun test').tagName).toBe('CODE');
+    expect(within(row).getByText('Tarefa').tagName).toBe('STRONG');
+
+    await user.click(within(row).getAllByRole('link')[0]);
+    const input = await screen.findByRole('region', { name: 'Entrada' });
+    expect(
+      within(input).getByRole('heading', { name: 'Tarefa' }),
+    ).toBeInTheDocument();
+    expect(within(input).getByText('PR 42').tagName).toBe('STRONG');
+  });
+
   it('CA25: vazia mostra "Nenhuma execução ainda" com Executar', async () => {
     renderApp(`/agents/${manualAgent.id}/runs`);
     expect(
@@ -222,5 +245,212 @@ describe('versões', () => {
     expect(
       await screen.findByRole('heading', { name: 'Versão não encontrada' }),
     ).toBeInTheDocument();
+  });
+});
+
+describe('perguntas do agente', () => {
+  const waitingId = fixtureId(40_001);
+  beforeEach(() => {
+    db.reset();
+    db.runs.unshift(makeWaitingRun(scheduledAgent, { id: waitingId }));
+  });
+
+  it('mostra as perguntas, envia escolha e texto livre e retoma', async () => {
+    const { user } = renderApp(`/runs/${waitingId}`);
+    const panel = await screen.findByRole('region', {
+      name: 'O agente precisa de você',
+    });
+    expect(
+      screen.getByText('Status da execução: Aguardando resposta'),
+    ).toBeInTheDocument();
+    expect(screen.getByText('Aguardando você')).toBeInTheDocument();
+
+    const first = within(panel).getByRole('group', {
+      name: /Qual banco de dados o script deve usar\?/,
+    });
+    expect(
+      within(first)
+        .getAllByRole('radio')
+        .map((radio) => radio.getAttribute('value')),
+    ).toEqual(['PostgreSQL', 'MySQL', 'SQLite', '__other__']);
+
+    // Sem responder tudo, aponta o que falta e não envia.
+    await user.click(
+      within(panel).getByRole('button', { name: 'Enviar respostas' }),
+    );
+    expect(within(panel).getAllByText('Responda esta pergunta.')).toHaveLength(
+      2,
+    );
+    expect(db.answers.has(waitingId)).toBe(false);
+
+    // "Outra resposta" abre o campo de texto; escolher uma opção o fecha.
+    await user.click(
+      within(first).getByRole('radio', { name: 'Outra resposta…' }),
+    );
+    expect(within(first).getByLabelText('Escreva sua resposta')).toHaveFocus();
+    await user.type(
+      within(first).getByLabelText('Escreva sua resposta'),
+      'MariaDB',
+    );
+    await user.click(within(first).getByRole('radio', { name: 'PostgreSQL' }));
+    expect(
+      within(first).queryByLabelText('Escreva sua resposta'),
+    ).not.toBeInTheDocument();
+
+    // Pergunta sem opções: resposta livre direto.
+    await user.type(
+      within(panel).getByLabelText(
+        'Resposta para: Qual o nome da tabela principal?',
+      ),
+      'pedidos',
+    );
+    expect(
+      within(panel).queryByText('Responda esta pergunta.'),
+    ).not.toBeInTheDocument();
+    await user.click(
+      within(panel).getByRole('button', { name: 'Enviar respostas' }),
+    );
+
+    await waitFor(() =>
+      expect(db.answers.get(waitingId)).toEqual(['PostgreSQL', 'pedidos']),
+    );
+    expect(
+      await screen.findByText(
+        'Status da execução: Concluída',
+        {},
+        { timeout: 6_000 },
+      ),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole('region', { name: 'O agente precisa de você' }),
+    ).not.toBeInTheDocument();
+    const history = screen.getByRole('region', {
+      name: 'Perguntas e respostas',
+    });
+    expect(within(history).getByText('PostgreSQL')).toBeInTheDocument();
+    expect(within(history).getByText('pedidos')).toBeInTheDocument();
+  });
+
+  it('erro da API aparece no painel e mantém as respostas', async () => {
+    const { user } = renderApp(`/runs/${waitingId}`);
+    const panel = await screen.findByRole('region', {
+      name: 'O agente precisa de você',
+    });
+    await user.click(within(panel).getByRole('radio', { name: 'MySQL' }));
+    await user.type(
+      within(panel).getByLabelText(
+        'Resposta para: Qual o nome da tabela principal?',
+      ),
+      'clientes',
+    );
+    // Outra aba já respondeu: a Run não espera mais.
+    db.findRun(waitingId)!.status = 'running';
+    await user.click(
+      within(panel).getByRole('button', { name: 'Enviar respostas' }),
+    );
+    expect(
+      await within(panel).findByText(
+        'A execução não está esperando respostas.',
+      ),
+    ).toBeInTheDocument();
+    expect(within(panel).getByRole('radio', { name: 'MySQL' })).toBeChecked();
+  });
+
+  it('a lista de execuções mostra "Aguardando resposta"', async () => {
+    renderApp(`/agents/${scheduledAgent.id}/runs`);
+    expect(await screen.findAllByText('Aguardando resposta')).not.toHaveLength(
+      0,
+    );
+  });
+});
+
+describe('acionamento de agentes', () => {
+  const sourceId = fixtureId(41_001);
+  const childId = fixtureId(41_002);
+  const handoff = {
+    runId: childId,
+    agent: { id: manualAgent.id, name: manualAgent.name },
+    status: 'running' as const,
+    input: 'Rascunho do resumo para revisar',
+    output: null,
+    error: null,
+    createdAt: '2026-12-01T12:00:05.000Z',
+    startedAt: '2026-12-01T12:00:06.000Z',
+    finishedAt: null,
+  };
+
+  beforeEach(() => {
+    db.reset();
+    db.runs.unshift(
+      makeRun(scheduledAgent, { id: sourceId, handoffs: [{ ...handoff }] }),
+      makeRun(manualAgent, {
+        id: childId,
+        trigger: 'agent',
+        input: handoff.input,
+        parentRunId: sourceId,
+        chainDepth: 1,
+        parentRun: {
+          id: sourceId,
+          agent: { id: scheduledAgent.id, name: scheduledAgent.name },
+        },
+      }),
+    );
+  });
+
+  it('rastreia o envio, a transição e o retorno, atualizando ao vivo', async () => {
+    const { user } = renderApp(`/runs/${sourceId}`);
+    const trace = await screen.findByRole('region', {
+      name: 'Acionamento de agentes',
+    });
+    const [sent, back] = within(trace).getAllByRole('listitem');
+    expect(
+      within(sent).getByText(`Enviou a saída para ${manualAgent.name}`),
+    ).toBeInTheDocument();
+    await user.click(within(sent).getByText('Acionar agente'));
+    expect(
+      within(sent).getByText('Rascunho do resumo para revisar'),
+    ).toBeVisible();
+    expect(
+      within(sent).getByRole('link', { name: /Ver execução/ }),
+    ).toHaveAttribute('href', `/runs/${childId}`);
+
+    await user.click(within(back).getByText('Retorno do agente'));
+    expect(
+      within(back).getByText(`Aguardando ${manualAgent.name} terminar…`),
+    ).toBeVisible();
+
+    const transitions = screen.getByRole('region', { name: 'Transições' });
+    expect(
+      within(transitions).getByText(/acionou agente · Enviou a saída para/),
+    ).toBeInTheDocument();
+
+    // O agente acionado termina: a página (já concluída) segue consultando.
+    Object.assign(db.findRun(sourceId)!.handoffs[0], {
+      status: 'succeeded',
+      output: 'Resumo revisado e aprovado.',
+      finishedAt: '2026-12-01T12:00:10.000Z',
+    });
+    expect(
+      await within(back).findByText(
+        'Resumo revisado e aprovado.',
+        {},
+        { timeout: 4_000 },
+      ),
+    ).toBeVisible();
+    expect(within(back).getByText('Concluída')).toBeInTheDocument();
+    expect(
+      within(transitions).getByText(
+        new RegExp(`${manualAgent.name} terminou e devolveu a resposta`),
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it('a execução acionada mostra quem a acionou', async () => {
+    renderApp(`/runs/${childId}`);
+    expect(
+      await screen.findByRole('link', {
+        name: `Acionada por ${scheduledAgent.name}`,
+      }),
+    ).toHaveAttribute('href', `/runs/${sourceId}`);
   });
 });

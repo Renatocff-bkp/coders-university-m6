@@ -16,6 +16,9 @@ const base: AgentFormValues = {
   name: '  Novo  ',
   description: '  Faz coisas  ',
   instructions: 'Instruções',
+  objective: '',
+  temperature: '',
+  executionMode: 'loop',
   model: 'openai/gpt-5.6-luna',
   endpointEnabled: true,
   cronEnabled: false,
@@ -129,6 +132,22 @@ describe('tools e trigger Agent', () => {
     ).toEqual({ tools: ['google_search'] });
   });
 
+  it('objetivo: criação omite vazio; edição envia só quando muda, com trim', () => {
+    expect(toCreateRequest(base)).not.toHaveProperty('objective');
+    expect(
+      toCreateRequest({ ...base, objective: '  Entregar 3 tópicos  ' })
+        .objective,
+    ).toBe('Entregar 3 tópicos');
+
+    const values = agentToFormValues(scheduledAgent);
+    expect(
+      toUpdateRequest(scheduledAgent, { ...values, objective: '  ' }),
+    ).toEqual({});
+    expect(
+      toUpdateRequest(scheduledAgent, { ...values, objective: ' Novo ' }),
+    ).toEqual({ objective: 'Novo' });
+  });
+
   it('ligar o trigger Agent envia enabled e o alvo; desligar preserva o alvo', () => {
     const values = agentToFormValues(scheduledAgent);
     expect(
@@ -154,5 +173,34 @@ describe('tools e trigger Agent', () => {
         agentTriggerEnabled: false,
       }),
     ).toEqual({ triggers: { agent: { enabled: false } } });
+  });
+});
+
+describe('temperatura e modo de execução', () => {
+  it('cria com temperatura (vírgula ou ponto) e só envia o modo se não for loop', () => {
+    expect(toCreateRequest({ ...base, temperature: ' 0,75 ' })).toMatchObject({
+      temperature: 0.75,
+    });
+    expect(toCreateRequest(base)).not.toHaveProperty('temperature');
+    expect(toCreateRequest(base)).not.toHaveProperty('executionMode');
+    expect(
+      toCreateRequest({ ...base, executionMode: 'single_shot' }),
+    ).toMatchObject({ executionMode: 'single_shot' });
+  });
+
+  it('edição: vazio volta ao padrão (null) e o mesmo valor não é enviado', () => {
+    const agent = { ...scheduledAgent, temperature: 0.7 };
+    const values = agentToFormValues(agent);
+    expect(values.temperature).toBe('0,7');
+    expect(toUpdateRequest(agent, values)).toEqual({});
+    expect(toUpdateRequest(agent, { ...values, temperature: '0.7' })).toEqual(
+      {},
+    );
+    expect(toUpdateRequest(agent, { ...values, temperature: '' })).toEqual({
+      temperature: null,
+    });
+    expect(
+      toUpdateRequest(agent, { ...values, executionMode: 'single_shot' }),
+    ).toEqual({ executionMode: 'single_shot' });
   });
 });

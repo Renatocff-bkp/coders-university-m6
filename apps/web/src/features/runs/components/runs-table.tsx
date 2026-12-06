@@ -1,6 +1,7 @@
 import { ChevronRightIcon } from 'lucide-react';
 import { Link } from 'react-router';
 
+import { InlineMarkdown } from '@/components/markdown';
 import { Skeleton } from '@/components/ui/skeleton';
 import {
   Table,
@@ -25,9 +26,13 @@ import { RUN_STATUS_LABELS, RunStatusBadge } from './run-status-badge';
 
 const WIDE_QUERY = '(min-width: 640px)';
 
-/** Prévia da linha: o erro, se falhou; senão, a entrada. */
-function previewOf(run: RunSummary): string {
-  return run.status === 'failed' && run.error ? run.error : run.inputPreview;
+/** Prévia da linha: o erro, se falhou; senão, a entrada em markdown compacto. */
+function previewOf(run: RunSummary) {
+  return run.status === 'failed' && run.error ? (
+    run.error
+  ) : (
+    <InlineMarkdown>{run.inputPreview}</InlineMarkdown>
+  );
 }
 
 function tokensOf(run: RunSummary): string {

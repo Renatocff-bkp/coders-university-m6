@@ -1,4 +1,8 @@
-import { AGENT_STATUSES, RUNNABLE_REASONS } from '../../../../agent.types.js';
+import {
+  AGENT_STATUSES,
+  EXECUTION_MODES,
+  RUNNABLE_REASONS,
+} from '../../../../agent.types.js';
 import { z } from './zod.js';
 
 export const agentResponseSchema = z
@@ -11,6 +15,14 @@ export const agentResponseSchema = z
     model: z.string(),
     currentVersion: z.number().int().min(1),
     tools: z.array(z.string()),
+    objective: z.string().meta({
+      description: "Objetivo do loop ('' = a entrada da Run é o objetivo)",
+    }),
+    temperature: z
+      .number()
+      .nullable()
+      .meta({ description: 'Temperatura (0 a 2); nula = padrão do provedor' }),
+    executionMode: z.enum(EXECUTION_MODES),
     runnable: z
       .object({
         manual: z.boolean(),
@@ -59,13 +71,15 @@ export const agentVersionSummarySchema = z
     number: z.number().int().min(1),
     model: z.string(),
     tools: z.array(z.string()),
+    temperature: z.number().nullable(),
+    executionMode: z.enum(EXECUTION_MODES),
     createdAt: z.iso.datetime(),
     current: z.boolean(),
   })
   .meta({ id: 'AgentVersionSummary' });
 
 export const agentVersionResponseSchema = agentVersionSummarySchema
-  .extend({ instructions: z.string() })
+  .extend({ instructions: z.string(), objective: z.string() })
   .meta({ id: 'AgentVersion' });
 
 export const agentVersionPageResponseSchema = z

@@ -55,6 +55,23 @@ export function presentRun(run: Run): RunResponse {
     model: run.model,
     agent: run.agent,
     steps: run.steps.map((step) => ({ ...step })),
+    loop: run.loop ? { ...run.loop } : null,
+    transitions: run.transitions.map((transition) => ({ ...transition })),
+    parentRun: run.parentRun
+      ? { id: run.parentRun.id, agent: { ...run.parentRun.agent } }
+      : null,
+    handoffs: run.handoffs.map((handoff) => ({
+      ...handoff,
+      agent: { ...handoff.agent },
+      createdAt: handoff.createdAt.toISOString(),
+      startedAt: iso(handoff.startedAt),
+      finishedAt: iso(handoff.finishedAt),
+    })),
+    questions: run.questions.map((question) => ({
+      ...question,
+      options: [...question.options],
+      answeredAt: iso(question.answeredAt),
+    })),
   };
 }
 

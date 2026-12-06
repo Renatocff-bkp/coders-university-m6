@@ -6,6 +6,7 @@ import { useBreadcrumbs } from '@/app/breadcrumbs';
 import { pageTitle } from '@/app/page-title';
 import { QueryError } from '@/components/query-error';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
+import { Markdown } from '@/components/markdown';
 import { Button } from '@/components/ui/button';
 import {
   Empty,
@@ -25,14 +26,19 @@ import {
   formatTokens,
 } from '@/lib/format';
 
+import { RunLoopState, RunTransitions } from '../components/run-loop';
 import { RunOrigin } from '../components/run-origin';
+import {
+  RunAnsweredQuestions,
+  RunQuestions,
+} from '../components/run-questions';
 import { RunSteps } from '../components/run-steps';
 import {
   RUN_STATUS_LABELS,
   RunStatusBadge,
 } from '../components/run-status-badge';
 import { useRun } from '../hooks';
-import { isActiveRun, type Run } from '../types';
+import { isActiveRun, pendingQuestions, type Run } from '../types';
 
 /** Página da execução (RF25). Atualiza a cada 2 s enquanto não termina. */
 export function RunPage() {
@@ -100,6 +106,7 @@ export function RunPage() {
 function RunDetail({ run }: { run: Run }) {
   const agent = useAgent(run.agent.id);
   const active = isActiveRun(run);
+  const pending = pendingQuestions(run);
 
   return (
     <>
@@ -122,7 +129,9 @@ function RunDetail({ run }: { run: Run }) {
               to={`/runs/${run.parentRunId}`}
               className="text-primary underline-offset-4 hover:underline focus-visible:underline focus-visible:outline-none"
             >
-              Execução que disparou esta
+              {run.parentRun
+                ? `Acionada por ${run.parentRun.agent.name}`
+                : 'Execução que disparou esta'}
             </Link>
           )}
           <Link
@@ -154,13 +163,23 @@ function RunDetail({ run }: { run: Run }) {
             </Alert>
           )}
 
+          {pending.length > 0 && (
+            <RunQuestions
+              key={pending[0].round}
+              runId={run.id}
+              questions={pending}
+            />
+          )}
+
+          {run.loop && <RunLoopState loop={run.loop} active={active} />}
+
           <section aria-labelledby="run-input">
             <h2 id="run-input" className="mb-3 text-xl font-semibold">
               Entrada
             </h2>
-            <pre className="max-w-[68ch] rounded-xl border bg-muted/40 p-4 font-mono text-sm whitespace-pre-wrap break-words [overflow-wrap:anywhere]">
+            <Markdown className="max-w-[68ch] rounded-xl border bg-muted/40 p-4 text-sm">
               {run.input}
-            </pre>
+            </Markdown>
           </section>
 
           {run.status !== 'failed' && (
@@ -169,20 +188,33 @@ function RunDetail({ run }: { run: Run }) {
                 Saída
               </h2>
               {run.output !== null ? (
-                <div className="max-w-[68ch] font-serif text-[17px] leading-[1.65] whitespace-pre-wrap break-words text-foreground [overflow-wrap:anywhere]">
+                <Markdown className="max-w-[68ch] font-serif text-[17px] leading-[1.65] text-foreground">
                   {run.output}
-                </div>
+                </Markdown>
               ) : (
                 <p className="text-muted-foreground">
                   {active
                     ? 'A saída aparece aqui quando a execução terminar.'
-                    : 'Sem saída.'}
+                    : run.status === 'waiting_input'
+                      ? 'A execução continua quando você responder às perguntas.'
+                      : 'Sem saída.'}
                 </p>
               )}
             </section>
           )}
 
-          {run.steps.length > 0 && <RunSteps steps={run.steps} />}
+          <RunAnsweredQuestions questions={run.questions} />
+
+          {(run.steps.length > 0 || run.handoffs.length > 0) && (
+            <RunSteps steps={run.steps} handoffs={run.handoffs} />
+          )}
+
+          {(run.transitions.length > 0 || run.handoffs.length > 0) && (
+            <RunTransitions
+              transitions={run.transitions}
+              handoffs={run.handoffs}
+            />
+          )}
         </div>
 
         <aside

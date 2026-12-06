@@ -35,8 +35,8 @@ describe('run.rules', () => {
     );
   });
 
-  it('preview tira quebras e corta em 160 caracteres', () => {
-    expect(preview('a\n\nb\tc')).toBe('a b c');
+  it('preview compacta espaços, mantém quebras e corta em 160 caracteres', () => {
+    expect(preview('  a  \r\n\n\n\nb\t c \n- d')).toBe('a\n\nb c\n- d');
     const long = preview('x'.repeat(500));
     expect(long).toHaveLength(160);
     expect(long.endsWith('…')).toBe(true);

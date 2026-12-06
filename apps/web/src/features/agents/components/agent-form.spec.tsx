@@ -1,4 +1,4 @@
-import { screen, waitFor } from '@testing-library/react';
+import { screen, waitFor, within } from '@testing-library/react';
 import { http, HttpResponse } from 'msw';
 import { beforeEach, describe, expect, it } from 'vitest';
 
@@ -343,6 +343,66 @@ describe('formulário de agente', () => {
       expect(screen.getByLabelText('Nome')).toHaveValue(
         `${scheduledAgent.name} editado`,
       );
+    });
+  });
+
+  describe('temperatura e modo de execução', () => {
+    it('escolhe single shot e temperatura com vírgula; o detalhe mostra os dois', async () => {
+      const bodies = captureBodies('patch');
+      const { user } = renderApp(`/agents/${scheduledAgent.id}/edit`);
+      const loop = await screen.findByRole('radio', { name: /^Loop/ });
+      expect(loop).toBeChecked();
+      expect(
+        screen.queryByText(/No modo single shot o agente não usa ferramentas/),
+      ).not.toBeInTheDocument();
+
+      await user.click(screen.getByRole('radio', { name: /^Single shot/ }));
+      expect(
+        screen.getByText(/No modo single shot o agente não usa ferramentas/),
+      ).toBeInTheDocument();
+      await user.type(screen.getByLabelText(/Temperatura/), '0,7');
+      await user.click(
+        screen.getByRole('button', { name: 'Salvar alterações' }),
+      );
+
+      expect(
+        await screen.findByText('Alterações salvas — versão 4 criada'),
+      ).toBeInTheDocument();
+      expect(bodies).toEqual([
+        { temperature: 0.7, executionMode: 'single_shot' },
+      ]);
+      const rail = await screen.findByRole('complementary', {
+        name: 'Configuração',
+      });
+      expect(await within(rail).findByText('Single shot')).toBeInTheDocument();
+      expect(within(rail).getByText('0,7')).toBeInTheDocument();
+    });
+
+    it('temperatura fora de 0 a 2 bloqueia; apagar volta ao padrão', async () => {
+      const agent = db.find(scheduledAgent.id)!;
+      agent.temperature = 1.5;
+      const bodies = captureBodies('patch');
+      const { user } = renderApp(`/agents/${scheduledAgent.id}/edit`);
+      const field = await screen.findByLabelText(/Temperatura/);
+      expect(field).toHaveValue('1,5');
+
+      await user.clear(field);
+      await user.type(field, '3');
+      await user.click(
+        screen.getByRole('button', { name: 'Salvar alterações' }),
+      );
+      expect(
+        await screen.findByText(
+          'Use um número de 0 a 2 (ex.: 0,7) ou deixe vazio.',
+        ),
+      ).toBeInTheDocument();
+      expect(bodies).toEqual([]);
+
+      await user.clear(field);
+      await user.click(
+        screen.getByRole('button', { name: 'Salvar alterações' }),
+      );
+      await waitFor(() => expect(bodies).toEqual([{ temperature: null }]));
     });
   });
 
