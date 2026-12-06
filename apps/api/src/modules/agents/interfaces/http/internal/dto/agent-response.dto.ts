@@ -10,6 +10,7 @@ export const agentResponseSchema = z
     instructions: z.string(),
     model: z.string(),
     currentVersion: z.number().int().min(1),
+    tools: z.array(z.string()),
     runnable: z
       .object({
         manual: z.boolean(),
@@ -25,6 +26,17 @@ export const agentResponseSchema = z
         enabled: z.boolean(),
         expression: z.string().nullable(),
         timezone: z.string(),
+      }),
+      agent: z.object({
+        enabled: z.boolean(),
+        targetAgentId: z.uuid().nullable(),
+        target: z
+          .object({
+            id: z.uuid(),
+            name: z.string(),
+            status: z.enum(AGENT_STATUSES),
+          })
+          .nullable(),
       }),
     }),
     createdAt: z.iso.datetime(),
@@ -46,6 +58,7 @@ export const agentVersionSummarySchema = z
   .object({
     number: z.number().int().min(1),
     model: z.string(),
+    tools: z.array(z.string()),
     createdAt: z.iso.datetime(),
     current: z.boolean(),
   })

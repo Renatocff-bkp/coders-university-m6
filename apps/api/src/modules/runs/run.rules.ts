@@ -53,6 +53,20 @@ export function cronInput(scheduledFor: Date, timezone: string): string {
   return `Execução agendada de ${parts.day}/${parts.month}/${parts.year} ${parts.hour}:${parts.minute} (${timezone}).`;
 }
 
+/**
+ * Entrada da Run disparada pelo trigger `agent`: a saída da Run anterior,
+ * limitada a `MAX_INPUT_LENGTH`. Saída vazia vira a mensagem padrão.
+ */
+export function agentTriggerInput(output: string | null): string {
+  const trimmed = output?.trim() ?? '';
+  if (trimmed.length === 0) {
+    return DEFAULT_MANUAL_INPUT;
+  }
+  return trimmed.length > MAX_INPUT_LENGTH
+    ? trimmed.slice(0, MAX_INPUT_LENGTH)
+    : trimmed;
+}
+
 /** Até 160 caracteres, sem quebras de linha (RF16). */
 export function preview(text: string): string;
 export function preview(text: string | null): string | null;

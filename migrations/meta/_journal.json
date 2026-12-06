@@ -22,6 +22,20 @@
       "when": 1796516640246,
       "tag": "0002_drop_config_instructions_model",
       "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1796559666303,
+      "tag": "0003_agent_tools_and_agent_trigger",
+      "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1796560877425,
+      "tag": "0004_agent_loop_steps",
+      "breakpoints": true
     }
   ]
 }

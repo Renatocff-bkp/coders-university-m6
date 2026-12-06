@@ -15,7 +15,9 @@ import {
 import { estimateCostUsd } from '../../shared/mastra/models.js';
 import { Clock } from './run.clock.js';
 import { INTERRUPTED_MESSAGE, runErrorMessage } from './run.rules.js';
-import type { RunExecution, RunOutcome } from './run.types.js';
+import type { RunCompletion, RunExecution, RunOutcome } from './run.types.js';
+
+export type RunCompletionHandler = (completion: RunCompletion) => Promise<void>;
 import { RUNS_CONFIG, type RunsConfig } from './runs.config.js';
 import { RunsRepository } from './runs.repository.js';
 
@@ -35,6 +37,7 @@ export class RunExecutor implements BeforeApplicationShutdown {
   private readonly inflight = new Map<string, AbortController>();
   private readonly tasks = new Set<Promise<void>>();
   private stopping = false;
+  private completionHandler?: RunCompletionHandler;
 
   constructor(
     private readonly repository: RunsRepository,
@@ -42,6 +45,14 @@ export class RunExecutor implements BeforeApplicationShutdown {
     @Inject(RUNS_CONFIG) private readonly config: RunsConfig,
     private readonly clock: Clock,
   ) {}
+
+  /**
+   * Chamado depois de gravar o fim de cada Run desta instância (usado pelo
+   * trigger `agent`). Roda dentro da task, então `idle()` também o espera.
+   */
+  onCompleted(handler: RunCompletionHandler): void {
+    this.completionHandler = handler;
+  }
 
   enqueue(runId: string): void {
     if (this.stopping) {
@@ -158,6 +169,23 @@ export class RunExecutor implements BeforeApplicationShutdown {
       outcome.error === null ? 'succeeded' : 'failed',
       outcome,
     );
+    if (this.completionHandler && !this.stopping) {
+      try {
+        await this.completionHandler({
+          runId,
+          agentId: execution.agentId,
+          status: outcome.error === null ? 'succeeded' : 'failed',
+          output: outcome.output,
+          chainDepth: execution.chainDepth,
+        });
+      } catch (error) {
+        this.logger.error({
+          msg: 'run.completion_handler_failed',
+          runId,
+          error: maskSecrets(String(error)),
+        });
+      }
+    }
   }
 
   private success(execution: RunExecution, result: AgentRunResult): RunOutcome {
@@ -222,6 +250,8 @@ export class RunExecutor implements BeforeApplicationShutdown {
       ),
       steps: (result.steps ?? []).map((step) => ({
         type: step.type,
+        phase: step.phase ?? null,
+        iteration: step.iteration ?? null,
         text: step.text,
         inputTokens: step.usage.inputTokens,
         outputTokens: step.usage.outputTokens,

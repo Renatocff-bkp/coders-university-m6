@@ -43,6 +43,8 @@ const okResult: AgentRunResult = {
   steps: [
     {
       type: 'model',
+      phase: 'reason',
+      iteration: 1,
       text: 'ok',
       usage: { inputTokens: 1000, outputTokens: 500, totalTokens: 1500 },
       finishReason: 'stop',
@@ -70,6 +72,7 @@ describe('Runs (e2e)', () => {
   const config: RunsConfig = {
     timeoutMs: 300_000,
     maxConcurrency: 4,
+    maxChainDepth: 2,
     timersEnabled: false,
   };
   const clock = { now: () => fixedNow ?? new Date() };
@@ -174,6 +177,8 @@ describe('Runs (e2e)', () => {
           inputTokens: 1000,
           outputTokens: 500,
           finishReason: 'stop',
+          phase: 'reason',
+          iteration: 1,
         },
       ]);
       expect(runner.run).toHaveBeenCalledWith(
@@ -586,5 +591,137 @@ describe('Runs (e2e)', () => {
     });
     expect((await reason(openai.id)).reason).toBeNull();
     expect((await reason(ok.id)).reason).toBe('provider_key_missing');
+  });
+
+  describe('trigger Agent e tools', () => {
+    const chainTo = (targetAgentId: string) => ({
+      triggers: { agent: { enabled: true, targetAgentId } },
+    });
+
+    it('ao terminar com sucesso, dispara o agente alvo com a saída como entrada', async () => {
+      const target = await createAgent({ name: 'Revisor' });
+      const source = await createAgent({
+        name: 'Escritor',
+        ...chainTo(target.id),
+      });
+
+      const { body: detail } = await http()
+        .get(`/agents/${source.id}`)
+        .expect(200);
+      expect(detail.triggers.agent).toEqual({
+        enabled: true,
+        targetAgentId: target.id,
+        target: { id: target.id, name: 'Revisor', status: 'active' },
+      });
+
+      runner.run.mockResolvedValueOnce({
+        ...okResult,
+        text: 'rascunho pronto',
+      });
+      const { body: first } = await startRun(source.id).expect(202);
+      await executor.idle();
+
+      const { body: page } = await http()
+        .get(`/agents/${target.id}/runs`)
+        .expect(200);
+      expect(page.total).toBe(1);
+      const chained = await getRun(page.items[0].id);
+      expect(chained).toMatchObject({
+        trigger: 'agent',
+        status: 'succeeded',
+        input: 'rascunho pronto',
+        parentRunId: first.id,
+        chainDepth: 1,
+      });
+      expect((await getRun(first.id)).chainDepth).toBe(0);
+    });
+
+    it('um ciclo A → B → A para no limite de profundidade', async () => {
+      const a = await createAgent({ name: 'A' });
+      const b = await createAgent({ name: 'B', ...chainTo(a.id) });
+      await http().patch(`/agents/${a.id}`).send(chainTo(b.id)).expect(200);
+
+      await startRun(a.id).expect(202);
+      await executor.idle();
+      // maxChainDepth = 2: profundidades 0, 1 e 2.
+      expect(await countRuns()).toBe(3);
+    });
+
+    it('Run que falha não dispara o alvo', async () => {
+      const target = await createAgent({ name: 'Revisor' });
+      const source = await createAgent({
+        name: 'Escritor',
+        ...chainTo(target.id),
+      });
+      runner.run.mockRejectedValueOnce(new AgentRunError('unknown', 'boom'));
+      await startRun(source.id).expect(202);
+      await executor.idle();
+      expect(await countRuns()).toBe(1);
+    });
+
+    it('alvo arquivado depois é ignorado no disparo', async () => {
+      const target = await createAgent({ name: 'Revisor' });
+      const source = await createAgent({
+        name: 'Escritor',
+        ...chainTo(target.id),
+      });
+      await http().delete(`/agents/${target.id}`).expect(204);
+      await startRun(source.id).expect(202);
+      await executor.idle();
+      expect(await countRuns()).toBe(1);
+    });
+
+    it('recusa alvo arquivado, inexistente ou o próprio agente', async () => {
+      const archived = await createAgent({ name: 'Velho' });
+      await http().delete(`/agents/${archived.id}`).expect(204);
+      const self = await createAgent({ name: 'Eu' });
+
+      for (const [id, body] of [
+        [self.id, chainTo(archived.id)],
+        [self.id, chainTo(MISSING_ID)],
+        [self.id, chainTo(self.id)],
+        [self.id, { triggers: { agent: { enabled: true } } }],
+      ] as const) {
+        const { body: error } = await http()
+          .patch(`/agents/${id}`)
+          .send(body)
+          .expect(400);
+        expect(error.issues.map((i: { path: string }) => i.path)).toEqual([
+          'triggers.agent.targetAgentId',
+        ]);
+      }
+    });
+
+    it('tools ficam na versão e chegam ao runner', async () => {
+      const agent = await createAgent({ tools: ['shell', 'google_search'] });
+      const { body: created } = await http()
+        .get(`/agents/${agent.id}`)
+        .expect(200);
+      expect(created.tools).toEqual(['shell', 'google_search']);
+
+      const { body: edited } = await http()
+        .patch(`/agents/${agent.id}`)
+        .send({ tools: ['cursor'] })
+        .expect(200);
+      expect(edited.currentVersion).toBe(2);
+      const { body: v1 } = await http()
+        .get(`/agents/${agent.id}/versions/1`)
+        .expect(200);
+      expect(v1.tools).toEqual(['shell', 'google_search']);
+
+      await startRun(agent.id).expect(202);
+      await executor.idle();
+      expect(runner.run).toHaveBeenCalledWith(
+        expect.objectContaining({
+          version: expect.objectContaining({ number: 2, tools: ['cursor'] }),
+        }),
+      );
+
+      const { body: error } = await http()
+        .patch(`/agents/${agent.id}`)
+        .send({ tools: ['ftp'] })
+        .expect(400);
+      expect(error.issues[0].path).toBe('tools');
+    });
   });
 });

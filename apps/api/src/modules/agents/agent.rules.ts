@@ -5,6 +5,10 @@ import {
   providerOf,
   type Provider,
 } from '../../shared/mastra/models.js';
+import {
+  isAgentToolId,
+  normalizeToolIds,
+} from '../../shared/mastra/tools/tool-catalog.js';
 import { AgentValidationError, type ValidationIssue } from './agent.errors.js';
 import type {
   AgentDraft,
@@ -44,12 +48,17 @@ export function resolveCreate(input: CreateAgentInput): AgentDraft {
     description: input.description ?? '',
     instructions: input.instructions,
     model: input.model,
+    tools: normalizeToolIds(input.tools ?? []),
     triggers: {
       endpoint: { enabled: input.triggers?.endpoint?.enabled ?? true },
       cron: {
         enabled: cron?.enabled ?? false,
         expression: normalizeExpression(cron?.expression) ?? null,
         timezone: cron?.timezone ?? DEFAULT_TIMEZONE,
+      },
+      agent: {
+        enabled: input.triggers?.agent?.enabled ?? false,
+        targetAgentId: input.triggers?.agent?.targetAgentId ?? null,
       },
     },
   };
@@ -61,11 +70,14 @@ export function mergeUpdate(
   input: UpdateAgentInput,
 ): AgentDraft {
   const cron = input.triggers?.cron;
+  const chain = input.triggers?.agent;
   return {
     name: input.name ?? current.name,
     description: input.description ?? current.description,
     instructions: input.instructions ?? current.instructions,
     model: input.model ?? current.model,
+    tools:
+      input.tools === undefined ? current.tools : normalizeToolIds(input.tools),
     triggers: {
       endpoint: {
         enabled:
@@ -78,6 +90,13 @@ export function mergeUpdate(
           normalizeExpression(cron?.expression) ??
           current.triggers.cron.expression,
         timezone: cron?.timezone ?? current.triggers.cron.timezone,
+      },
+      agent: {
+        enabled: chain?.enabled ?? current.triggers.agent.enabled,
+        targetAgentId:
+          chain?.targetAgentId === undefined
+            ? current.triggers.agent.targetAgentId
+            : chain.targetAgentId,
       },
     },
   };
@@ -121,6 +140,25 @@ export function validateDraft(draft: AgentDraft): ValidationIssue[] {
     });
   }
 
+  const unknownTools = draft.tools.filter((id) => !isAgentToolId(id));
+  if (unknownTools.length > 0) {
+    issues.push({
+      path: 'tools',
+      message: `tool desconhecida: ${unknownTools.join(', ')}`,
+    });
+  }
+
+  if (
+    draft.triggers.agent.enabled &&
+    draft.triggers.agent.targetAgentId === null
+  ) {
+    issues.push({
+      path: 'triggers.agent.targetAgentId',
+      message:
+        'escolha o agente a disparar quando o trigger Agent está habilitado',
+    });
+  }
+
   return issues;
 }
 
@@ -136,16 +174,18 @@ function normalizeExpression(expression: string | undefined) {
 }
 
 /**
- * Uma edição cria nova versão quando muda o modelo ou as instruções (ignorando
+ * Uma edição cria nova versão quando muda o modelo, as tools ou as instruções (ignorando
  * espaços nas pontas). Nome, descrição e triggers não versionam (spec 002, D3).
  */
 export function createsNewVersion(
-  current: Pick<StoredAgent, 'instructions' | 'model'>,
-  draft: Pick<AgentDraft, 'instructions' | 'model'>,
+  current: Pick<StoredAgent, 'instructions' | 'model' | 'tools'>,
+  draft: Pick<AgentDraft, 'instructions' | 'model' | 'tools'>,
 ): boolean {
   return (
     draft.model !== current.model ||
-    draft.instructions.trim() !== current.instructions.trim()
+    draft.instructions.trim() !== current.instructions.trim() ||
+    normalizeToolIds(draft.tools).join(',') !==
+      normalizeToolIds(current.tools).join(',')
   );
 }
 

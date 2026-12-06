@@ -3,6 +3,7 @@
 import { browserTimeZone } from '@/lib/time-zones';
 
 import { isKnownModel } from './models';
+import { normalizeTools } from './tools';
 import type {
   Agent,
   AgentFormValues,
@@ -23,11 +24,14 @@ export function emptyFormValues(): AgentFormValues {
     cronEnabled: false,
     cronExpression: '',
     cronTimezone: browserTimeZone(),
+    tools: [],
+    agentTriggerEnabled: false,
+    agentTriggerTargetId: '',
   };
 }
 
 export function agentToFormValues(agent: Agent): AgentFormValues {
-  const { cron, endpoint } = agent.triggers;
+  const { cron, endpoint, agent: chain } = agent.triggers;
   return {
     name: agent.name,
     description: agent.description,
@@ -38,6 +42,9 @@ export function agentToFormValues(agent: Agent): AgentFormValues {
     cronEnabled: cron.enabled,
     cronExpression: cron.expression ?? '',
     cronTimezone: cron.timezone,
+    tools: normalizeTools(agent.tools),
+    agentTriggerEnabled: chain.enabled,
+    agentTriggerTargetId: chain.targetAgentId ?? '',
   };
 }
 
@@ -48,8 +55,12 @@ export function toCreateRequest(values: AgentFormValues): CreateAgentRequest {
     ...(description ? { description } : {}),
     instructions: values.instructions,
     model: values.model,
+    tools: normalizeTools(values.tools),
     triggers: {
       endpoint: { enabled: values.endpointEnabled },
+      agent: values.agentTriggerEnabled
+        ? { enabled: true, targetAgentId: values.agentTriggerTargetId }
+        : { enabled: false },
       // Com a agenda desligada o fuso não é enviado (a API usa UTC).
       cron: values.cronEnabled
         ? {
@@ -80,6 +91,10 @@ export function toUpdateRequest(
     body.instructions = values.instructions;
   }
   if (values.model !== agent.model) body.model = values.model;
+  const tools = normalizeTools(values.tools);
+  if (tools.join(',') !== normalizeTools(agent.tools).join(',')) {
+    body.tools = tools;
+  }
 
   const triggers: NonNullable<UpdateAgentRequest['triggers']> = {};
   if (values.endpointEnabled !== agent.triggers.endpoint.enabled) {
@@ -98,6 +113,20 @@ export function toUpdateRequest(
       cron.timezone = values.cronTimezone;
     }
     if (Object.keys(cron).length > 0) triggers.cron = cron;
+  }
+
+  // Trigger Agent desligado envia só `{ enabled: false }`, preservando o alvo.
+  const chain = agent.triggers.agent;
+  if (!values.agentTriggerEnabled) {
+    if (chain.enabled) triggers.agent = { enabled: false };
+  } else if (
+    !chain.enabled ||
+    values.agentTriggerTargetId !== (chain.targetAgentId ?? '')
+  ) {
+    triggers.agent = {
+      ...(chain.enabled ? {} : { enabled: true }),
+      targetAgentId: values.agentTriggerTargetId,
+    };
   }
 
   if (Object.keys(triggers).length > 0) body.triggers = triggers;

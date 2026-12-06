@@ -9,7 +9,7 @@ export const RUN_STATUSES = [
 ] as const;
 export type RunStatus = (typeof RUN_STATUSES)[number];
 
-export type RunTrigger = 'manual' | 'cron';
+export type RunTrigger = 'manual' | 'cron' | 'agent';
 
 export const RUN_INPUT_MAX = 20_000;
 export const DEFAULT_RUN_INPUT =
@@ -27,6 +27,9 @@ interface RunBase {
   costUsd: number | null;
   durationMs: number | null;
   scheduledFor: string | null;
+  /** Run que disparou esta (trigger "agent"). */
+  parentRunId: string | null;
+  chainDepth: number;
   createdAt: string;
   startedAt: string | null;
   finishedAt: string | null;
@@ -37,9 +40,16 @@ export interface RunSummary extends RunBase {
   outputPreview: string | null;
 }
 
+export const LOOP_PHASES = ['perceive', 'reason', 'act', 'observe'] as const;
+export type LoopPhase = (typeof LOOP_PHASES)[number];
+
 export interface RunStep {
   index: number;
-  type: 'model' | 'tool_call' | 'tool_result' | 'error';
+  type: 'perception' | 'model' | 'tool_call' | 'tool_result' | 'error';
+  /** Fase do loop (Perceber, Raciocinar, Agir, Observar); null em Runs antigas. */
+  phase: LoopPhase | null;
+  /** Volta do loop, a partir de 1; null em Runs antigas. */
+  iteration: number | null;
   text: string;
   inputTokens: number | null;
   outputTokens: number | null;

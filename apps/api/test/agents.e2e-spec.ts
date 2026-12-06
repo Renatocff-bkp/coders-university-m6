@@ -40,6 +40,8 @@ const minimalPayload = {
   model: 'anthropic/claude-haiku-5-5',
 };
 
+const noAgentTrigger = { enabled: false, targetAgentId: null, target: null };
+
 describe('Agents (e2e)', () => {
   let app: INestApplication<App>;
   let db: Database;
@@ -84,8 +86,9 @@ describe('Agents (e2e)', () => {
         instructions: validPayload.instructions,
         model: validPayload.model,
         currentVersion: 1,
+        tools: [],
         runnable: { manual: true, reason: null },
-        triggers: validPayload.triggers,
+        triggers: { ...validPayload.triggers, agent: noAgentTrigger },
         createdAt: expect.any(String),
         updatedAt: expect.any(String),
         archivedAt: null,
@@ -100,6 +103,7 @@ describe('Agents (e2e)', () => {
       expect(body.triggers).toEqual({
         endpoint: { enabled: true },
         cron: { enabled: false, expression: null, timezone: 'UTC' },
+        agent: noAgentTrigger,
       });
     });
 
@@ -248,6 +252,7 @@ describe('Agents (e2e)', () => {
       expect(body.triggers).toEqual({
         endpoint: { enabled: false },
         cron: validPayload.triggers.cron,
+        agent: noAgentTrigger,
       });
     });
 
@@ -353,9 +358,11 @@ describe('Agents (e2e)', () => {
         description: '',
         instructions: 'x',
         model: 'openai/gpt-5.6-luna',
+        tools: [],
         triggers: {
           endpoint: { enabled: true },
           cron: { enabled: true, expression: null, timezone: 'UTC' },
+          agent: { enabled: false, targetAgentId: null },
         },
       }),
     ).rejects.toThrow();

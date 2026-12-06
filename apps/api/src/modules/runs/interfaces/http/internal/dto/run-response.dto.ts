@@ -1,5 +1,10 @@
 import { z } from '../../../../../agents/interfaces/http/internal/dto/zod.js';
-import { RUN_STATUSES, RUN_TRIGGERS } from '../../../../run.types.js';
+import {
+  LOOP_PHASES,
+  RUN_STATUSES,
+  RUN_STEP_TYPES,
+  RUN_TRIGGERS,
+} from '../../../../run.types.js';
 
 const runBaseShape = {
   id: z.uuid(),
@@ -16,6 +21,11 @@ const runBaseShape = {
     .meta({ description: 'Custo estimado em USD, gravado na execução' }),
   durationMs: z.number().int().nullable(),
   scheduledFor: z.iso.datetime().nullable(),
+  parentRunId: z
+    .uuid()
+    .nullable()
+    .meta({ description: 'Run que disparou esta (trigger agent)' }),
+  chainDepth: z.number().int().min(0),
   createdAt: z.iso.datetime(),
   startedAt: z.iso.datetime().nullable(),
   finishedAt: z.iso.datetime().nullable(),
@@ -32,7 +42,11 @@ export const runSummaryResponseSchema = z
 export const runStepResponseSchema = z
   .object({
     index: z.number().int().min(0),
-    type: z.enum(['model', 'tool_call', 'tool_result', 'error']),
+    type: z.enum(RUN_STEP_TYPES),
+    phase: z.enum(LOOP_PHASES).nullable().meta({
+      description: 'Fase do loop: perceber, raciocinar, agir, observar',
+    }),
+    iteration: z.number().int().min(1).nullable(),
     text: z.string(),
     inputTokens: z.number().int().nullable(),
     outputTokens: z.number().int().nullable(),

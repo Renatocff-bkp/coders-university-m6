@@ -3,7 +3,7 @@ import { formatRunInZone } from '@/lib/format';
 
 import type { RunTrigger } from '../types';
 
-/** "Manual" ou "Agendado para {data no fuso do agente}" (RF25). */
+/** "Manual", "Disparado por agente" ou "Agendado para {data no fuso do agente}" (RF25). */
 export function RunOrigin({
   trigger,
   scheduledFor,
@@ -16,6 +16,14 @@ export function RunOrigin({
   timeZone?: string;
   compact?: boolean;
 }) {
+  if (trigger === 'agent') {
+    return (
+      <RunModeTag
+        kind="agent"
+        label={compact ? undefined : 'Disparado por agente'}
+      />
+    );
+  }
   if (trigger === 'manual' || !scheduledFor) {
     return <RunModeTag kind="manual" />;
   }

@@ -16,9 +16,41 @@ export interface CronTrigger {
   timezone: string;
 }
 
+/**
+ * Trigger "Agent": ao terminar uma Run com sucesso, dispara o agente alvo com
+ * a saída dela como entrada.
+ */
+export interface AgentChainTrigger {
+  enabled: boolean;
+  targetAgentId: string | null;
+}
+
+/** Agente alvo do trigger, como está agora (pode ter sido arquivado). */
+export interface AgentTriggerTarget {
+  id: string;
+  name: string;
+  status: AgentStatus;
+}
+
 export interface AgentTriggers {
   endpoint: EndpointTrigger;
   cron: CronTrigger;
+  agent: AgentChainTrigger & { target: AgentTriggerTarget | null };
+}
+
+/** Triggers como são gravados (sem os dados do agente alvo). */
+export interface DraftTriggers {
+  endpoint: EndpointTrigger;
+  cron: CronTrigger;
+  agent: AgentChainTrigger;
+}
+
+/** O que o trigger "Agent" de um agente pede ao fim de uma Run. */
+export interface AgentChainConfig {
+  agentId: string;
+  status: AgentStatus;
+  enabled: boolean;
+  targetAgentId: string | null;
 }
 
 /**
@@ -46,6 +78,8 @@ export interface StoredAgent {
   instructions: string;
   model: string;
   currentVersion: number;
+  /** Ids das tools da versão atual. */
+  tools: string[];
   currentVersionId: string;
   triggers: AgentTriggers;
   createdAt: Date;
@@ -65,6 +99,7 @@ export interface AgentVersion {
   number: number;
   instructions: string;
   model: string;
+  tools: string[];
   createdAt: Date;
   current: boolean;
 }
@@ -99,6 +134,7 @@ export interface CronSchedule {
 export interface TriggersInput {
   endpoint?: { enabled?: boolean };
   cron?: { enabled?: boolean; expression?: string; timezone?: string };
+  agent?: { enabled?: boolean; targetAgentId?: string | null };
 }
 
 export interface CreateAgentInput {
@@ -106,6 +142,7 @@ export interface CreateAgentInput {
   description?: string;
   instructions: string;
   model: string;
+  tools?: string[];
   triggers?: TriggersInput;
 }
 
@@ -117,7 +154,8 @@ export interface AgentDraft {
   description: string;
   instructions: string;
   model: string;
-  triggers: AgentTriggers;
+  tools: string[];
+  triggers: DraftTriggers;
 }
 
 export interface ListAgentsQuery {

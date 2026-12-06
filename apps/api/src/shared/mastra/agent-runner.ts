@@ -1,6 +1,7 @@
 // Contrato de execução de um agente (spec 002, RF12). A API inteira executa
-// por esta interface; a implementação real (`MastraAgentRunner`) é a única que
-// fala com a Mastra, e os testes injetam uma falsa (RNF2).
+// por esta interface; a implementação real (`LoopAgentRunner`) executa o loop do
+// agente (src/shared/agent-loop) e é a única que fala com a Mastra, e os testes
+// injetam uma falsa (RNF2).
 
 export const AGENT_RUNNER = Symbol('AGENT_RUNNER');
 
@@ -9,6 +10,8 @@ export interface AgentRunVersion {
   number: number;
   instructions: string;
   model: string;
+  /** Ids das tools habilitadas na versão. */
+  tools?: readonly string[];
 }
 
 export interface AgentRunRequest {
@@ -27,7 +30,11 @@ export interface TokenUsage {
 }
 
 export interface AgentRunStep {
-  type: 'model';
+  type: 'perception' | 'model' | 'tool_call' | 'tool_result' | 'error';
+  /** Fase do loop (perceive, reason, act, observe). */
+  phase?: 'perceive' | 'reason' | 'act' | 'observe';
+  /** Volta do loop, a partir de 1. */
+  iteration?: number;
   text: string;
   usage: TokenUsage;
   finishReason: string | null;

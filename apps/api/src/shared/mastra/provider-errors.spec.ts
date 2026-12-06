@@ -1,5 +1,5 @@
 import { AgentRunError, maskSecrets } from './agent-runner.js';
-import { toRunError } from './mastra-agent-runner.js';
+import { toRunError } from './provider-errors.js';
 
 function apiError(statusCode: number, message = 'erro') {
   return Object.assign(new Error(message), {

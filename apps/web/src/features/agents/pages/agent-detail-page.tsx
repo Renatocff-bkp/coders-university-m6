@@ -28,6 +28,7 @@ import { ModelName } from '../components/model-name';
 import { RunAgentButton } from '../components/run-agent-button';
 import { RunModeTag } from '../components/run-modes';
 import { SchedulePreview } from '../components/schedule-preview';
+import { ToolList } from '../components/tool-list';
 import { useAgent } from '../hooks';
 import { isKnownModel } from '../models';
 import type { Agent } from '../types';
@@ -208,6 +209,9 @@ function AgentConfig({ agent }: { agent: Agent }) {
               </p>
             )}
           </RailItem>
+          <RailItem term="Ferramentas">
+            <ToolList tools={agent.tools} />
+          </RailItem>
           <RailItem term="Versão">
             <Link
               to={`/agents/${agent.id}/versions`}
@@ -234,6 +238,9 @@ function AgentConfig({ agent }: { agent: Agent }) {
               <span className="text-muted-foreground">Sem agenda</span>
             )}
           </RailItem>
+          <RailItem term="Ao terminar">
+            <AgentChain chain={agent.triggers.agent} />
+          </RailItem>
           <RailItem term="Datas">
             <DateLine label="Criado" value={agent.createdAt} />
             <DateLine label="Atualizado" value={agent.updatedAt} />
@@ -243,6 +250,34 @@ function AgentConfig({ agent }: { agent: Agent }) {
           </RailItem>
         </dl>
       </aside>
+    </div>
+  );
+}
+
+/** Agente disparado ao fim de cada execução com sucesso (trigger Agent). */
+function AgentChain({ chain }: { chain: Agent['triggers']['agent'] }) {
+  if (!chain.enabled || !chain.target) {
+    return (
+      <span className="text-muted-foreground">Não dispara outro agente</span>
+    );
+  }
+  return (
+    <div className="flex flex-col gap-1">
+      <span className="inline-flex flex-wrap items-center gap-x-2">
+        <RunModeTag kind="agent" label="Dispara" />
+        <Link
+          to={`/agents/${chain.target.id}`}
+          className="font-medium text-primary underline-offset-4 hover:underline focus-visible:underline focus-visible:outline-none"
+        >
+          {chain.target.name}
+        </Link>
+      </span>
+      {chain.target.status === 'archived' && (
+        <p className="text-xs text-destructive">
+          Este agente foi arquivado e não será executado. Escolha outro ao
+          editar.
+        </p>
+      )}
     </div>
   );
 }

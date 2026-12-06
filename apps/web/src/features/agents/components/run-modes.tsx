@@ -40,25 +40,32 @@ export function RunModeTag({
   kind,
   label,
 }: {
-  kind: 'manual' | 'scheduled';
+  kind: 'manual' | 'scheduled' | 'agent';
   label?: string;
 }) {
   const manual = kind === 'manual';
+  // Neutro para o trigger Agent: cobalto e âmbar já têm significado.
+  const color =
+    kind === 'agent'
+      ? 'text-foreground'
+      : manual
+        ? 'text-cobalt'
+        : 'text-amber';
+  const dot =
+    kind === 'agent' ? 'bg-foreground' : manual ? 'bg-cobalt' : 'bg-amber';
   return (
     <span
       className={cn(
         'inline-flex items-center gap-1.5 text-xs font-medium whitespace-nowrap',
-        manual ? 'text-cobalt' : 'text-amber',
+        color,
       )}
     >
       <span
         aria-hidden="true"
-        className={cn(
-          'size-2 shrink-0 rounded-full',
-          manual ? 'bg-cobalt' : 'bg-amber',
-        )}
+        className={cn('size-2 shrink-0 rounded-full', dot)}
       />
-      {label ?? (manual ? 'Manual' : 'Agendado')}
+      {label ??
+        (kind === 'agent' ? 'Por agente' : manual ? 'Manual' : 'Agendado')}
     </span>
   );
 }

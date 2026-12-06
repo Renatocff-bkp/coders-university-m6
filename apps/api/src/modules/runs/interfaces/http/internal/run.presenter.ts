@@ -20,6 +20,8 @@ function presentBase(run: RunBase) {
     costUsd: run.costUsd,
     durationMs: run.durationMs,
     scheduledFor: iso(run.scheduledFor),
+    parentRunId: run.parentRunId,
+    chainDepth: run.chainDepth,
     createdAt: run.createdAt.toISOString(),
     startedAt: iso(run.startedAt),
     finishedAt: iso(run.finishedAt),

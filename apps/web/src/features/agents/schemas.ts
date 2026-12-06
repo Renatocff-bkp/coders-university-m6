@@ -3,6 +3,7 @@
 import { z } from 'zod';
 
 import { MODEL_IDS } from './models';
+import { TOOL_IDS } from './tools';
 import { DESCRIPTION_MAX, INSTRUCTIONS_MAX, NAME_MAX } from './types';
 
 export * from './types';
@@ -42,6 +43,9 @@ export function createAgentFormSchema(
       cronEnabled: z.boolean(),
       cronExpression: z.string(),
       cronTimezone: z.string(),
+      tools: z.array(z.enum(TOOL_IDS, { error: 'Ferramenta desconhecida.' })),
+      agentTriggerEnabled: z.boolean(),
+      agentTriggerTargetId: z.string(),
     })
     .superRefine((values, ctx) => {
       if (values.cronEnabled) {
@@ -57,6 +61,13 @@ export function createAgentFormSchema(
             message: result.message ?? 'Expressão cron inválida.',
           });
         }
+      }
+      if (values.agentTriggerEnabled && values.agentTriggerTargetId === '') {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['agentTriggerTargetId'],
+          message: 'Escolha o agente que será executado ao final.',
+        });
       }
       if (values.cronEnabled && !timeZones.has(values.cronTimezone)) {
         ctx.addIssue({

@@ -21,6 +21,9 @@ const base: AgentFormValues = {
   cronEnabled: false,
   cronExpression: '0 9 * * *',
   cronTimezone: 'America/Sao_Paulo',
+  tools: [],
+  agentTriggerEnabled: false,
+  agentTriggerTargetId: '',
 };
 
 describe('toCreateRequest', () => {
@@ -30,7 +33,12 @@ describe('toCreateRequest', () => {
       description: 'Faz coisas',
       instructions: 'Instruções',
       model: 'openai/gpt-5.6-luna',
-      triggers: { endpoint: { enabled: true }, cron: { enabled: false } },
+      tools: [],
+      triggers: {
+        endpoint: { enabled: true },
+        agent: { enabled: false },
+        cron: { enabled: false },
+      },
     });
   });
 
@@ -93,5 +101,58 @@ describe('toUpdateRequest', () => {
 
   it('modelo fora da lista abre vazio no formulário', () => {
     expect(agentToFormValues(legacyModelAgent).model).toBe('');
+  });
+});
+
+describe('tools e trigger Agent', () => {
+  const targetId = '00000000-0000-4000-8000-000000000777';
+
+  it('cria com as tools na ordem do catálogo e o alvo escolhido', () => {
+    const body = toCreateRequest({
+      ...base,
+      tools: ['shell', 'cursor'],
+      agentTriggerEnabled: true,
+      agentTriggerTargetId: targetId,
+    });
+    expect(body.tools).toEqual(['cursor', 'shell']);
+    expect(body.triggers?.agent).toEqual({
+      enabled: true,
+      targetAgentId: targetId,
+    });
+  });
+
+  it('edição envia tools só quando mudam', () => {
+    const values = agentToFormValues(scheduledAgent);
+    expect(toUpdateRequest(scheduledAgent, values)).toEqual({});
+    expect(
+      toUpdateRequest(scheduledAgent, { ...values, tools: ['google_search'] }),
+    ).toEqual({ tools: ['google_search'] });
+  });
+
+  it('ligar o trigger Agent envia enabled e o alvo; desligar preserva o alvo', () => {
+    const values = agentToFormValues(scheduledAgent);
+    expect(
+      toUpdateRequest(scheduledAgent, {
+        ...values,
+        agentTriggerEnabled: true,
+        agentTriggerTargetId: targetId,
+      }),
+    ).toEqual({
+      triggers: { agent: { enabled: true, targetAgentId: targetId } },
+    });
+
+    const chained = {
+      ...scheduledAgent,
+      triggers: {
+        ...scheduledAgent.triggers,
+        agent: { enabled: true, targetAgentId: targetId, target: null },
+      },
+    };
+    expect(
+      toUpdateRequest(chained, {
+        ...agentToFormValues(chained),
+        agentTriggerEnabled: false,
+      }),
+    ).toEqual({ triggers: { agent: { enabled: false } } });
   });
 });

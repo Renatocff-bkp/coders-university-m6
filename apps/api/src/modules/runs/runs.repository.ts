@@ -16,6 +16,7 @@ import type { PageQuery } from '../agents/agent.types.js';
 import { preview } from './run.rules.js';
 import {
   ACTIVE_RUN_STATUSES,
+  type NewAgentTriggeredRun,
   type NewCronRun,
   type NewRun,
   type Run,
@@ -73,6 +74,31 @@ export class RunsRepository {
     return row ? toSummary(row, run.versionNumber) : null;
   }
 
+  /**
+   * Insere a Run disparada pelo fim de outra (trigger `agent`). Com `error`,
+   * nasce `failed` (o alvo não pode chamar o modelo).
+   */
+  async createAgentTriggered(
+    run: NewAgentTriggeredRun,
+    now: Date,
+  ): Promise<RunSummary> {
+    const [row] = await this.db
+      .insert(runs)
+      .values({
+        agentId: run.agentId,
+        agentVersionId: run.agentVersionId,
+        trigger: 'agent',
+        input: run.input,
+        parentRunId: run.parentRunId,
+        chainDepth: run.chainDepth,
+        ...(run.error
+          ? { status: 'failed', error: run.error, finishedAt: now }
+          : {}),
+      })
+      .returning();
+    return toSummary(row, run.versionNumber);
+  }
+
   async hasActiveRun(agentId: string): Promise<boolean> {
     const [row] = await this.db
       .select({ id: runs.id })
@@ -121,7 +147,9 @@ export class RunsRepository {
         number: row.version.number,
         instructions: row.version.instructions,
         model: row.version.model,
+        tools: row.version.tools,
       },
+      chainDepth: row.run.chainDepth,
       startedAt: now,
     };
   }
@@ -157,6 +185,8 @@ export class RunsRepository {
             runId,
             index,
             type: step.type,
+            phase: step.phase,
+            iteration: step.iteration,
             text: step.text,
             inputTokens: step.inputTokens,
             outputTokens: step.outputTokens,
@@ -280,6 +310,8 @@ export class RunsRepository {
       steps: steps.map((step) => ({
         index: step.index,
         type: step.type,
+        phase: step.phase,
+        iteration: step.iteration,
         text: step.text,
         inputTokens: step.inputTokens,
         outputTokens: step.outputTokens,
@@ -304,6 +336,8 @@ function toSummary(run: RunRow, version: number): RunSummary {
     costUsd: run.costUsd,
     durationMs: run.durationMs,
     scheduledFor: run.scheduledFor,
+    parentRunId: run.parentRunId,
+    chainDepth: run.chainDepth,
     createdAt: run.createdAt,
     startedAt: run.startedAt,
     finishedAt: run.finishedAt,

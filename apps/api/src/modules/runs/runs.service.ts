@@ -1,5 +1,6 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Inject, Injectable, Logger } from '@nestjs/common';
 
+import { AgentNotFoundError } from '../agents/agent.errors.js';
 import { AgentArchivedError } from '../agents/agent.errors.js';
 import type { PageQuery } from '../agents/agent.types.js';
 import { AgentsService } from '../agents/agents.service.js';
@@ -7,12 +8,14 @@ import { Clock } from './run.clock.js';
 import { RunNotFoundError, RunRefusedError } from './run.errors.js';
 import { RunExecutor } from './run.executor.js';
 import {
+  agentTriggerInput,
   cronInput,
   refusalMessage,
   resolveManualInput,
   truncateToMinute,
 } from './run.rules.js';
-import type { Run, RunPage, RunSummary } from './run.types.js';
+import type { Run, RunCompletion, RunPage, RunSummary } from './run.types.js';
+import { RUNS_CONFIG, type RunsConfig } from './runs.config.js';
 import { RunsRepository } from './runs.repository.js';
 
 export type CronFireResult =
@@ -20,6 +23,17 @@ export type CronFireResult =
   | {
       status: 'skipped';
       reason: 'no_schedule' | 'active_run' | 'duplicate';
+    };
+
+export type AgentTriggerResult =
+  | { status: 'created'; run: RunSummary }
+  | {
+      status: 'skipped';
+      reason:
+        | 'not_succeeded'
+        | 'trigger_disabled'
+        | 'max_depth'
+        | 'target_unavailable';
     };
 
 /** Casos de uso de execuções. Depende de agentes só pelo `AgentsService`. */
@@ -32,7 +46,13 @@ export class RunsService {
     private readonly agents: AgentsService,
     private readonly executor: RunExecutor,
     private readonly clock: Clock,
-  ) {}
+    @Inject(RUNS_CONFIG) private readonly config: RunsConfig,
+  ) {
+    // Trigger `agent`: ao fim de cada Run desta instância.
+    this.executor.onCompleted((completion) =>
+      this.fireAgentTrigger(completion).then(() => undefined),
+    );
+  }
 
   /** Cria uma Run manual na fila e devolve sem esperar o modelo (RF6/RF7). */
   async createManual(agentId: string, input?: string): Promise<RunSummary> {
@@ -112,6 +132,72 @@ export class RunsService {
     return { status: 'created', run };
   }
 
+  /**
+   * Trigger `agent`: quando uma Run termina com sucesso e o agente dela tem o
+   * trigger ligado, cria uma Run do agente alvo com a saída como entrada. Lê a
+   * configuração atual (não a da versão). O alvo arquivado ou removido é
+   * ignorado; sem modelo ou chave, a Run nasce `failed`, como no cron.
+   */
+  async fireAgentTrigger(
+    completion: RunCompletion,
+  ): Promise<AgentTriggerResult> {
+    if (completion.status !== 'succeeded') {
+      return { status: 'skipped', reason: 'not_succeeded' };
+    }
+    const source = await this.agents.get(completion.agentId);
+    const { enabled, targetAgentId } = source.triggers.agent;
+    if (source.status !== 'active' || !enabled || targetAgentId === null) {
+      return { status: 'skipped', reason: 'trigger_disabled' };
+    }
+    const chainDepth = completion.chainDepth + 1;
+    if (chainDepth > this.config.maxChainDepth) {
+      return this.skipChain(completion, targetAgentId, 'max_depth');
+    }
+
+    let target;
+    try {
+      target = await this.agents.get(targetAgentId);
+    } catch (error) {
+      if (error instanceof AgentNotFoundError) {
+        return this.skipChain(completion, targetAgentId, 'target_unavailable');
+      }
+      throw error;
+    }
+    if (target.status !== 'active') {
+      return this.skipChain(completion, targetAgentId, 'target_unavailable');
+    }
+
+    const blocker = this.agents.runtimeBlocker(target);
+    const run = await this.repository.createAgentTriggered(
+      {
+        agentId: target.id,
+        agentVersionId: target.currentVersionId,
+        versionNumber: target.currentVersion,
+        trigger: 'agent',
+        input: agentTriggerInput(completion.output),
+        parentRunId: completion.runId,
+        chainDepth,
+        error: blocker ? refusalMessage(blocker, target.model) : null,
+      },
+      this.clock.now(),
+    );
+    this.logger.log({
+      msg: 'run.transition',
+      runId: run.id,
+      agentId: target.id,
+      trigger: 'agent',
+      parentRunId: completion.runId,
+      chainDepth,
+      version: run.version,
+      status: run.status,
+      ...(blocker ? { reason: blocker } : {}),
+    });
+    if (run.status === 'queued') {
+      this.executor.enqueue(run.id);
+    }
+    return { status: 'created', run };
+  }
+
   async list(agentId: string, page: PageQuery): Promise<RunPage> {
     await this.agents.get(agentId);
     return this.repository.list(agentId, page);
@@ -123,6 +209,22 @@ export class RunsService {
       throw new RunNotFoundError(runId);
     }
     return run;
+  }
+
+  private skipChain(
+    completion: RunCompletion,
+    targetAgentId: string,
+    reason: 'max_depth' | 'target_unavailable',
+  ): AgentTriggerResult {
+    this.logger.warn({
+      msg: 'run.agent_trigger_skipped',
+      runId: completion.runId,
+      agentId: completion.agentId,
+      targetAgentId,
+      chainDepth: completion.chainDepth,
+      reason,
+    });
+    return { status: 'skipped', reason };
   }
 
   private skip(

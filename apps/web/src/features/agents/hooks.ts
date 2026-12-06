@@ -27,6 +27,7 @@ export const agentKeys = {
   lists: () => [...agentKeys.all, 'list'] as const,
   list: (params: { status: AgentStatusFilter; page: number }) =>
     [...agentKeys.lists(), params] as const,
+  activeOptions: () => [...agentKeys.lists(), 'active-options'] as const,
   detail: (id: string) => [...agentKeys.all, 'detail', id] as const,
   versions: (id: string) => [...agentKeys.all, 'versions', id] as const,
   versionList: (id: string, params: { page: number }) =>
@@ -50,6 +51,26 @@ export function useAgents({
         signal,
       ),
     placeholderData: keepPreviousData,
+  });
+}
+
+/** Limite da API por página; o dropdown do trigger Agent lista até isto. */
+export const ACTIVE_OPTIONS_LIMIT = 100;
+
+/** Agentes ativos (id e nome) para o dropdown do trigger Agent. */
+export function useActiveAgentOptions(enabled = true) {
+  return useQuery({
+    queryKey: agentKeys.activeOptions(),
+    queryFn: ({ signal }) =>
+      listAgents(
+        { status: 'active', limit: ACTIVE_OPTIONS_LIMIT, offset: 0 },
+        signal,
+      ),
+    select: (page) =>
+      page.items
+        .map((agent) => ({ id: agent.id, name: agent.name }))
+        .sort((a, b) => a.name.localeCompare(b.name, 'pt-BR')),
+    enabled,
   });
 }
 

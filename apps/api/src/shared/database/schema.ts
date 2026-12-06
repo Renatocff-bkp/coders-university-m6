@@ -64,6 +64,14 @@ export const agentConfigs = pgTable(
     cronEnabled: boolean('cron_enabled').notNull().default(false),
     cronExpression: text('cron_expression'),
     cronTimezone: text('cron_timezone').notNull().default('UTC'),
+    // Trigger "Agent": ao terminar uma Run com sucesso, dispara outro agente.
+    agentTriggerEnabled: boolean('agent_trigger_enabled')
+      .notNull()
+      .default(false),
+    agentTriggerTargetId: uuid('agent_trigger_target_id').references(
+      (): AnyPgColumn => agents.id,
+      { onDelete: 'set null' },
+    ),
     ...timestamps,
   },
   (table) => [
@@ -80,6 +88,14 @@ export const agentConfigs = pgTable(
       'agent_configs_cron_expression_required',
       sql`${table.cronEnabled} = false OR ${table.cronExpression} IS NOT NULL`,
     ),
+    // Indexa a FK (ON DELETE SET NULL).
+    index('agent_configs_agent_trigger_target_id_idx')
+      .on(table.agentTriggerTargetId)
+      .where(sql`${table.agentTriggerTargetId} IS NOT NULL`),
+    check(
+      'agent_configs_agent_trigger_target_not_self',
+      sql`${table.agentTriggerTargetId} IS NULL OR ${table.agentTriggerTargetId} <> ${table.agentId}`,
+    ),
   ],
 );
 
@@ -94,6 +110,11 @@ export const agentVersions = pgTable(
     number: integer('number').notNull(),
     instructions: text('instructions').notNull(),
     model: text('model').notNull(),
+    /** Ids das tools habilitadas (catálogo em shared/mastra/tools). */
+    tools: text('tools')
+      .array()
+      .notNull()
+      .default(sql`'{}'::text[]`),
     createdAt: timestamp('created_at', { withTimezone: true })
       .notNull()
       .defaultNow(),
@@ -115,8 +136,16 @@ export const runStatus = pgEnum('run_status', [
   'failed',
   'cancelled',
 ]);
-export const runTrigger = pgEnum('run_trigger', ['manual', 'cron']);
+export const runTrigger = pgEnum('run_trigger', ['manual', 'cron', 'agent']);
+/** Fase do loop do agente que gerou o passo (src/shared/agent-loop). */
+export const loopPhase = pgEnum('loop_phase', [
+  'perceive',
+  'reason',
+  'act',
+  'observe',
+]);
 export const runStepType = pgEnum('run_step_type', [
+  'perception',
   'model',
   'tool_call',
   'tool_result',
@@ -145,6 +174,11 @@ export const runs = pgTable(
     totalTokens: integer('total_tokens'),
     costUsd: numeric('cost_usd', { precision: 12, scale: 6, mode: 'number' }),
     scheduledFor: timestamp('scheduled_for', { withTimezone: true }),
+    // Trigger "agent": a Run que disparou esta e a profundidade da cadeia.
+    parentRunId: uuid('parent_run_id').references((): AnyPgColumn => runs.id, {
+      onDelete: 'set null',
+    }),
+    chainDepth: integer('chain_depth').notNull().default(0),
     createdAt: timestamp('created_at', { withTimezone: true })
       .notNull()
       .defaultNow(),
@@ -168,6 +202,10 @@ export const runs = pgTable(
     index('runs_active_idx')
       .on(table.agentId, table.status, table.createdAt)
       .where(sql`${table.status} IN ('queued', 'running')`),
+    index('runs_parent_run_id_idx')
+      .on(table.parentRunId)
+      .where(sql`${table.parentRunId} IS NOT NULL`),
+    check('runs_chain_depth_non_negative', sql`${table.chainDepth} >= 0`),
     check(
       'runs_cron_scheduled_for',
       sql`(${table.trigger} = 'cron') = (${table.scheduledFor} IS NOT NULL)`,
@@ -185,6 +223,9 @@ export const runSteps = pgTable(
       .references(() => runs.id, { onDelete: 'cascade' }),
     index: integer('index').notNull(),
     type: runStepType('type').notNull(),
+    // Loop do agente: volta (a partir de 1) e fase. Nulos em passos antigos.
+    iteration: integer('iteration'),
+    phase: loopPhase('phase'),
     text: text('text').notNull().default(''),
     inputTokens: integer('input_tokens'),
     outputTokens: integer('output_tokens'),
