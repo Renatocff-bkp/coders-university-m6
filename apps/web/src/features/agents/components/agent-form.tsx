@@ -1,0 +1,665 @@
+import { zodResolver } from '@hookform/resolvers/zod';
+import { AlertCircleIcon } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Controller,
+  useForm,
+  useWatch,
+  type UseFormSetError,
+} from 'react-hook-form';
+import { Link, useBlocker, useNavigate } from 'react-router';
+import { toast } from 'sonner';
+
+import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from '@/components/ui/alert-dialog';
+import { Button } from '@/components/ui/button';
+import {
+  Field,
+  FieldContent,
+  FieldDescription,
+  FieldGroup,
+  FieldLabel,
+} from '@/components/ui/field';
+import { Input } from '@/components/ui/input';
+import {
+  Select,
+  SelectContent,
+  SelectGroup,
+  SelectItem,
+  SelectLabel,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
+import { Spinner } from '@/components/ui/spinner';
+import { Switch } from '@/components/ui/switch';
+import { Textarea } from '@/components/ui/textarea';
+import { useCronTools } from '@/hooks/use-cron-tools';
+import { isApiError, type FieldError } from '@/lib/api-client';
+import { formatCount } from '@/lib/format';
+import { timeZoneSet } from '@/lib/time-zones';
+import { cn } from '@/lib/utils';
+
+import {
+  agentToFormValues,
+  emptyFormValues,
+  toCreateRequest,
+  toUpdateRequest,
+} from '../form-values';
+import { useCreateAgent, useFetchAgent, useUpdateAgent } from '../hooks';
+import { isKnownModel, MODEL_PROVIDERS, modelsByProvider } from '../models';
+import {
+  API_PATH_TO_FIELD,
+  createAgentFormSchema,
+  INSTRUCTIONS_MAX,
+  isFormFieldPath,
+  type Agent,
+  type AgentFormField,
+  type AgentFormValues,
+} from '../schemas';
+import { FieldMessage } from './field-message';
+import { SchedulePreview } from './schedule-preview';
+import { TimeZoneCombobox } from './time-zone-combobox';
+
+const NAME_CONFLICT =
+  'Já existe um agente ativo com este nome. Escolha outro nome.';
+const NETWORK_ERROR =
+  'Não foi possível salvar. Verifique sua conexão e tente de novo.';
+const UNAVAILABLE_MODEL = 'Escolha um modelo disponível.';
+
+/** Ordem dos campos no formulário: o foco vai para o primeiro com erro. */
+const FIELD_ORDER: AgentFormField[] = [
+  'name',
+  'description',
+  'instructions',
+  'model',
+  'cronExpression',
+  'cronTimezone',
+];
+
+export const CRON_SHORTCUTS = [
+  { label: 'A cada hora', expression: '0 * * * *' },
+  { label: 'Todo dia às 9h', expression: '0 9 * * *' },
+  { label: 'Dias úteis às 9h', expression: '0 9 * * 1-5' },
+  { label: 'Toda segunda às 9h', expression: '0 9 * * 1' },
+] as const;
+
+interface AgentFormProps {
+  /** Ausente na criação. */
+  agent?: Agent;
+}
+
+export function AgentForm({ agent }: AgentFormProps) {
+  const editing = agent !== undefined;
+  const navigate = useNavigate();
+  const createMutation = useCreateAgent();
+  const updateMutation = useUpdateAgent(agent?.id ?? '');
+  const fetchAgent = useFetchAgent();
+  const { tools } = useCronTools();
+  const [formAlert, setFormAlert] = useState<string[] | null>(null);
+  const alertRef = useRef<HTMLDivElement>(null);
+  /** Liga após um envio bem-sucedido para não bloquear a navegação. */
+  const leavingRef = useRef(false);
+
+  const schema = useMemo(
+    () =>
+      createAgentFormSchema(
+        timeZoneSet(),
+        tools ? (expression) => tools.validateCron(expression) : undefined,
+      ),
+    [tools],
+  );
+  const [defaultValues] = useState<AgentFormValues>(() =>
+    agent ? agentToFormValues(agent) : emptyFormValues(),
+  );
+
+  const form = useForm<AgentFormValues>({
+    resolver: zodResolver(schema) as never,
+    defaultValues,
+    mode: 'onSubmit',
+    reValidateMode: 'onChange',
+  });
+  const {
+    control,
+    register,
+    handleSubmit,
+    setError,
+    setValue,
+    setFocus,
+    formState: { errors, isDirty, isSubmitting },
+  } = form;
+
+  const [cronEnabled, cronExpression, cronTimezone, instructions] = useWatch({
+    control,
+    name: ['cronEnabled', 'cronExpression', 'cronTimezone', 'instructions'],
+  });
+
+  // Modelo fora da lista: o Select abre vazio já com o erro (RF17.1).
+  useEffect(() => {
+    if (agent && !isKnownModel(agent.model)) {
+      setError('model', { type: 'manual', message: UNAVAILABLE_MODEL });
+    }
+  }, [agent, setError]);
+
+  const pending =
+    createMutation.isPending || updateMutation.isPending || isSubmitting;
+  useUnsavedChangesGuard(isDirty);
+  const blocker = useBlocker(
+    useCallback(
+      ({ currentLocation, nextLocation }) =>
+        isDirty &&
+        !leavingRef.current &&
+        currentLocation.pathname !== nextLocation.pathname,
+      [isDirty],
+    ),
+  );
+
+  // Erro inline da expressão já enquanto digita (sem esperar o envio).
+  const liveCronError = useMemo(() => {
+    if (!tools || !cronEnabled || cronExpression.trim() === '')
+      return undefined;
+    const result = tools.validateCron(cronExpression);
+    return result.valid ? undefined : result.message;
+  }, [tools, cronEnabled, cronExpression]);
+
+  function leaveTo(path: string) {
+    leavingRef.current = true;
+    void navigate(path);
+  }
+
+  async function onSubmit(values: AgentFormValues) {
+    setFormAlert(null);
+    try {
+      if (agent) {
+        const body = toUpdateRequest(agent, values);
+        if (Object.keys(body).length === 0) {
+          toast.info('Nenhuma alteração para salvar.');
+          return;
+        }
+        const saved = await updateMutation.mutateAsync(body);
+        toast.success('Alterações salvas');
+        leaveTo(`/agents/${saved.id}`);
+      } else {
+        const saved = await createMutation.mutateAsync(toCreateRequest(values));
+        toast.success('Agente criado');
+        leaveTo(`/agents/${saved.id}`);
+      }
+    } catch (error) {
+      await handleApiError(error);
+    }
+  }
+
+  async function handleApiError(error: unknown) {
+    if (!isApiError(error) || error.isNetworkError) {
+      toast.error(NETWORK_ERROR);
+      return;
+    }
+    if (error.status === 409) {
+      // Dois 409 possíveis no PATCH: nome em uso ou agente arquivado. O GET
+      // seguinte decide, sem depender do texto da mensagem.
+      if (agent) {
+        try {
+          const fresh = await fetchAgent(agent.id);
+          if (fresh.status === 'archived') {
+            toast.error(
+              'Este agente foi arquivado e não pode mais ser editado.',
+            );
+            leaveTo(`/agents/${agent.id}`);
+            return;
+          }
+        } catch {
+          // Sem como confirmar: trata como conflito de nome.
+        }
+      }
+      setError(
+        'name',
+        { type: 'server', message: NAME_CONFLICT },
+        { shouldFocus: true },
+      );
+      return;
+    }
+    if (error.status === 400) {
+      showFieldErrors(error.fieldErrors, error.message, setError);
+      return;
+    }
+    showAlert([error.message]);
+  }
+
+  function showFieldErrors(
+    issues: FieldError[] | undefined,
+    message: string,
+    set: UseFormSetError<AgentFormValues>,
+  ) {
+    if (!issues || issues.length === 0) {
+      showAlert([message]);
+      return;
+    }
+    const general: string[] = [];
+    const fields = new Set<AgentFormField>();
+    for (const issue of issues) {
+      if (isFormFieldPath(issue.path)) {
+        const field = API_PATH_TO_FIELD[issue.path];
+        set(field, { type: 'server', message: capitalize(issue.message) });
+        fields.add(field);
+      } else {
+        general.push(capitalize(issue.message));
+      }
+    }
+    const first = FIELD_ORDER.find((field) => fields.has(field));
+    if (general.length > 0) showAlert(general, { focus: !first });
+    if (first) setFocus(first);
+  }
+
+  /** Alert do topo; recebe o foco quando nenhum campo recebeu. */
+  function showAlert(messages: string[], { focus = true } = {}) {
+    setFormAlert(messages);
+    if (focus) requestAnimationFrame(() => alertRef.current?.focus());
+  }
+
+  const cronError = errors.cronExpression?.message ?? liveCronError;
+
+  return (
+    <>
+      <form
+        noValidate
+        onSubmit={(event) => void handleSubmit(onSubmit)(event)}
+        className="flex flex-col gap-8"
+        aria-busy={pending}
+      >
+        {formAlert && (
+          <Alert
+            variant="destructive"
+            ref={alertRef}
+            tabIndex={-1}
+            className="outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
+          >
+            <AlertCircleIcon aria-hidden="true" />
+            <AlertTitle>Não foi possível salvar o agente.</AlertTitle>
+            <AlertDescription>
+              {formAlert.length === 1 ? (
+                <p>{formAlert[0]}</p>
+              ) : (
+                <ul className="ml-4 list-disc">
+                  {formAlert.map((message) => (
+                    <li key={message}>{message}</li>
+                  ))}
+                </ul>
+              )}
+            </AlertDescription>
+          </Alert>
+        )}
+
+        <FormSection
+          title="Identidade"
+          description="Como o agente aparece na lista e nos detalhes."
+        >
+          <Field data-invalid={!!errors.name || undefined}>
+            <FieldLabel htmlFor="agent-name">Nome</FieldLabel>
+            <Input
+              id="agent-name"
+              autoComplete="off"
+              placeholder="Ex.: Resumidor de PRs…"
+              aria-invalid={!!errors.name || undefined}
+              aria-describedby="agent-name-error"
+              {...register('name')}
+            />
+            <FieldMessage
+              id="agent-name-error"
+              message={errors.name?.message}
+            />
+          </Field>
+          <Field data-invalid={!!errors.description || undefined}>
+            <FieldLabel htmlFor="agent-description">
+              Descrição{' '}
+              <span className="font-normal text-muted-foreground">
+                (opcional)
+              </span>
+            </FieldLabel>
+            <Textarea
+              id="agent-description"
+              autoComplete="off"
+              rows={2}
+              className="min-h-16"
+              placeholder="Ex.: Resume pull requests abertos e aponta riscos…"
+              aria-invalid={!!errors.description || undefined}
+              aria-describedby="agent-description-error"
+              {...register('description')}
+            />
+            <FieldMessage
+              id="agent-description-error"
+              message={errors.description?.message}
+            />
+          </Field>
+        </FormSection>
+
+        <FormSection
+          title="Instruções"
+          description="O que o agente faz, em texto corrido. É o prompt de sistema do agente."
+        >
+          <Field data-invalid={!!errors.instructions || undefined}>
+            <div className="flex items-baseline justify-between gap-3">
+              <FieldLabel htmlFor="agent-instructions">Instruções</FieldLabel>
+              <span
+                id="agent-instructions-count"
+                className={cn(
+                  'text-xs text-muted-foreground tabular-nums',
+                  instructions.length > INSTRUCTIONS_MAX && 'text-destructive',
+                )}
+              >
+                {formatCount(instructions.length)} /{' '}
+                {formatCount(INSTRUCTIONS_MAX)}
+              </span>
+            </div>
+            <Textarea
+              id="agent-instructions"
+              autoComplete="off"
+              className="min-h-64 font-serif text-base leading-relaxed"
+              placeholder="Ex.: Você é um assistente que lê cada pull request aberto e escreve um resumo…"
+              aria-invalid={!!errors.instructions || undefined}
+              aria-describedby="agent-instructions-error agent-instructions-count"
+              {...register('instructions')}
+            />
+            <FieldMessage
+              id="agent-instructions-error"
+              message={errors.instructions?.message}
+            />
+          </Field>
+        </FormSection>
+
+        <FormSection
+          title="Modelo"
+          description="O modelo de linguagem que executa o agente."
+        >
+          <Controller
+            control={control}
+            name="model"
+            render={({ field, fieldState }) => (
+              <Field data-invalid={fieldState.invalid || undefined}>
+                <FieldLabel htmlFor="agent-model">Modelo</FieldLabel>
+                <Select
+                  name={field.name}
+                  value={field.value || undefined}
+                  onValueChange={field.onChange}
+                >
+                  <SelectTrigger
+                    id="agent-model"
+                    ref={field.ref}
+                    onBlur={field.onBlur}
+                    className="w-full sm:w-80"
+                    aria-invalid={fieldState.invalid || undefined}
+                    aria-describedby="agent-model-error"
+                  >
+                    <SelectValue placeholder="Escolha um modelo…" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {MODEL_PROVIDERS.map((provider) => (
+                      <SelectGroup key={provider}>
+                        <SelectLabel>{provider}</SelectLabel>
+                        {modelsByProvider(provider).map((model) => (
+                          <SelectItem
+                            key={model.id}
+                            value={model.id}
+                            translate="no"
+                          >
+                            {model.label}
+                          </SelectItem>
+                        ))}
+                      </SelectGroup>
+                    ))}
+                  </SelectContent>
+                </Select>
+                <FieldMessage
+                  id="agent-model-error"
+                  message={fieldState.error?.message}
+                />
+              </Field>
+            )}
+          />
+        </FormSection>
+
+        <FormSection
+          title="Como o agente roda"
+          description="Defina se ele pode ser executado manualmente e se roda sozinho em uma agenda."
+        >
+          <Controller
+            control={control}
+            name="endpointEnabled"
+            render={({ field }) => (
+              <Field orientation="horizontal">
+                <Switch
+                  id="agent-endpoint"
+                  name={field.name}
+                  checked={field.value}
+                  onCheckedChange={field.onChange}
+                  onBlur={field.onBlur}
+                  ref={field.ref}
+                  aria-describedby="agent-endpoint-description"
+                />
+                <FieldContent>
+                  <FieldLabel htmlFor="agent-endpoint">
+                    Permitir execução manual
+                  </FieldLabel>
+                  <FieldDescription id="agent-endpoint-description">
+                    Quem usa a plataforma pode executar o agente pela página
+                    dele.
+                  </FieldDescription>
+                </FieldContent>
+              </Field>
+            )}
+          />
+          <Controller
+            control={control}
+            name="cronEnabled"
+            render={({ field }) => (
+              <Field orientation="horizontal">
+                <Switch
+                  id="agent-cron"
+                  name={field.name}
+                  checked={field.value}
+                  onCheckedChange={field.onChange}
+                  onBlur={field.onBlur}
+                  ref={field.ref}
+                  aria-describedby="agent-cron-description"
+                  aria-controls="agent-schedule"
+                  aria-expanded={field.value}
+                />
+                <FieldContent>
+                  <FieldLabel htmlFor="agent-cron">
+                    Executar em uma agenda
+                  </FieldLabel>
+                  <FieldDescription id="agent-cron-description">
+                    O agente roda sozinho nos horários definidos.
+                  </FieldDescription>
+                </FieldContent>
+              </Field>
+            )}
+          />
+
+          {cronEnabled && (
+            <div
+              id="agent-schedule"
+              className="grid gap-6 rounded-xl border bg-canvas/60 p-4 animate-in fade-in-0 slide-in-from-top-1 duration-200 md:grid-cols-[minmax(0,1fr)_minmax(0,16rem)] md:p-5"
+            >
+              <FieldGroup className="gap-5">
+                <Field data-invalid={!!cronError || undefined}>
+                  <FieldLabel htmlFor="agent-cron-expression">
+                    Expressão da agenda (cron)
+                  </FieldLabel>
+                  <Input
+                    id="agent-cron-expression"
+                    autoComplete="off"
+                    spellCheck={false}
+                    autoCapitalize="off"
+                    autoCorrect="off"
+                    translate="no"
+                    className="font-mono"
+                    placeholder="0 9 * * 1-5…"
+                    aria-invalid={!!cronError || undefined}
+                    aria-describedby="agent-cron-expression-help agent-cron-expression-error"
+                    {...register('cronExpression')}
+                  />
+                  <FieldDescription id="agent-cron-expression-help">
+                    Cinco campos: minuto, hora, dia do mês, mês e dia da semana.
+                  </FieldDescription>
+                  <FieldMessage
+                    id="agent-cron-expression-error"
+                    message={cronError}
+                  />
+                  <div
+                    className="flex flex-wrap gap-2"
+                    role="group"
+                    aria-label="Atalhos de agenda"
+                  >
+                    {CRON_SHORTCUTS.map((shortcut) => (
+                      <Button
+                        key={shortcut.expression}
+                        type="button"
+                        variant="outline"
+                        size="xs"
+                        onClick={() =>
+                          setValue('cronExpression', shortcut.expression, {
+                            shouldDirty: true,
+                            shouldValidate: !!errors.cronExpression,
+                          })
+                        }
+                      >
+                        {shortcut.label}
+                      </Button>
+                    ))}
+                  </div>
+                </Field>
+                <Controller
+                  control={control}
+                  name="cronTimezone"
+                  render={({ field, fieldState }) => (
+                    <Field data-invalid={fieldState.invalid || undefined}>
+                      <FieldLabel htmlFor="agent-cron-timezone">
+                        Fuso horário
+                      </FieldLabel>
+                      <TimeZoneCombobox
+                        id="agent-cron-timezone"
+                        ref={field.ref}
+                        value={field.value}
+                        onChange={field.onChange}
+                        onBlur={field.onBlur}
+                        invalid={fieldState.invalid}
+                        describedBy="agent-cron-timezone-error"
+                      />
+                      <FieldMessage
+                        id="agent-cron-timezone-error"
+                        message={fieldState.error?.message}
+                      />
+                    </Field>
+                  )}
+                />
+              </FieldGroup>
+              <div className="flex min-w-0 flex-col gap-2 border-t pt-4 md:border-t-0 md:border-l md:pt-0 md:pl-5">
+                <p className="text-xs font-medium text-muted-foreground">
+                  Pré-visualização
+                </p>
+                <div aria-live="polite">
+                  {cronExpression.trim() !== '' && !cronError ? (
+                    <SchedulePreview
+                      expression={cronExpression}
+                      timeZone={cronTimezone}
+                    />
+                  ) : (
+                    <p className="text-muted-foreground">
+                      Escreva uma expressão ou escolha um atalho para ver quando
+                      o agente roda.
+                    </p>
+                  )}
+                </div>
+              </div>
+            </div>
+          )}
+        </FormSection>
+
+        <div className="flex flex-col-reverse gap-2 border-t pt-6 sm:flex-row sm:justify-end">
+          <Button variant="ghost" asChild>
+            <Link to={editing ? `/agents/${agent.id}` : '/agents'}>
+              Cancelar
+            </Link>
+          </Button>
+          <Button type="submit" disabled={pending}>
+            {pending && <Spinner data-icon="inline-start" />}
+            {pending
+              ? editing
+                ? 'Salvando…'
+                : 'Criando…'
+              : editing
+                ? 'Salvar alterações'
+                : 'Criar agente'}
+          </Button>
+        </div>
+      </form>
+
+      <AlertDialog open={blocker.state === 'blocked'}>
+        <AlertDialogContent className="overscroll-contain">
+          <AlertDialogHeader>
+            <AlertDialogTitle>Descartar alterações?</AlertDialogTitle>
+            <AlertDialogDescription>
+              Você tem alterações que ainda não foram salvas. Se sair agora,
+              elas serão perdidas.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel onClick={() => blocker.reset?.()}>
+              Continuar editando
+            </AlertDialogCancel>
+            <AlertDialogAction
+              variant="destructive"
+              onClick={() => blocker.proceed?.()}
+            >
+              Descartar alterações
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+    </>
+  );
+}
+
+function FormSection({
+  title,
+  description,
+  children,
+}: {
+  title: string;
+  description: string;
+  children: React.ReactNode;
+}) {
+  return (
+    <section className="grid gap-4 border-t pt-6 first-of-type:border-t-0 first-of-type:pt-0 md:grid-cols-[14rem_minmax(0,1fr)] md:gap-8">
+      <div className="flex flex-col gap-1">
+        <h2 className="text-base font-semibold">{title}</h2>
+        <p className="text-sm text-muted-foreground">{description}</p>
+      </div>
+      <FieldGroup className="min-w-0 gap-5">{children}</FieldGroup>
+    </section>
+  );
+}
+
+/** Fechar a aba ou recarregar com alterações não salvas pede confirmação. */
+function useUnsavedChangesGuard(active: boolean) {
+  useEffect(() => {
+    if (!active) return;
+    const onBeforeUnload = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+    };
+    window.addEventListener('beforeunload', onBeforeUnload);
+    return () => window.removeEventListener('beforeunload', onBeforeUnload);
+  }, [active]);
+}
+
+function capitalize(text: string): string {
+  return text.charAt(0).toUpperCase() + text.slice(1);
+}

@@ -1,0 +1,105 @@
+// Conversões entre o agente da API, os valores do formulário e os corpos de
+// POST/PATCH (regras do RF16 e RF17.1 da spec 003).
+import { browserTimeZone } from '@/lib/time-zones';
+
+import { isKnownModel } from './models';
+import type {
+  Agent,
+  AgentFormValues,
+  CreateAgentRequest,
+  UpdateAgentRequest,
+} from './types';
+
+/** Modelo pré-selecionado na criação. */
+export const DEFAULT_MODEL = 'anthropic/claude-sonnet-5-5';
+
+export function emptyFormValues(): AgentFormValues {
+  return {
+    name: '',
+    description: '',
+    instructions: '',
+    model: DEFAULT_MODEL,
+    endpointEnabled: true,
+    cronEnabled: false,
+    cronExpression: '',
+    cronTimezone: browserTimeZone(),
+  };
+}
+
+export function agentToFormValues(agent: Agent): AgentFormValues {
+  const { cron, endpoint } = agent.triggers;
+  return {
+    name: agent.name,
+    description: agent.description,
+    instructions: agent.instructions,
+    // Modelo fora da lista: o Select abre vazio e o envio fica bloqueado.
+    model: isKnownModel(agent.model) ? agent.model : '',
+    endpointEnabled: endpoint.enabled,
+    cronEnabled: cron.enabled,
+    cronExpression: cron.expression ?? '',
+    cronTimezone: cron.timezone,
+  };
+}
+
+export function toCreateRequest(values: AgentFormValues): CreateAgentRequest {
+  const description = values.description.trim();
+  return {
+    name: values.name.trim(),
+    ...(description ? { description } : {}),
+    instructions: values.instructions,
+    model: values.model,
+    triggers: {
+      endpoint: { enabled: values.endpointEnabled },
+      // Com a agenda desligada o fuso não é enviado (a API usa UTC).
+      cron: values.cronEnabled
+        ? {
+            enabled: true,
+            expression: values.cronExpression.trim(),
+            timezone: values.cronTimezone,
+          }
+        : { enabled: false },
+    },
+  };
+}
+
+/**
+ * Corpo do PATCH com apenas os campos alterados. Agenda desligada envia só
+ * `{ enabled: false }`, preservando a expressão e o fuso salvos.
+ */
+export function toUpdateRequest(
+  agent: Agent,
+  values: AgentFormValues,
+): UpdateAgentRequest {
+  const body: UpdateAgentRequest = {};
+  const name = values.name.trim();
+  const description = values.description.trim();
+
+  if (name !== agent.name) body.name = name;
+  if (description !== agent.description) body.description = description;
+  if (values.instructions !== agent.instructions) {
+    body.instructions = values.instructions;
+  }
+  if (values.model !== agent.model) body.model = values.model;
+
+  const triggers: NonNullable<UpdateAgentRequest['triggers']> = {};
+  if (values.endpointEnabled !== agent.triggers.endpoint.enabled) {
+    triggers.endpoint = { enabled: values.endpointEnabled };
+  }
+
+  const saved = agent.triggers.cron;
+  if (!values.cronEnabled) {
+    if (saved.enabled) triggers.cron = { enabled: false };
+  } else {
+    const cron: NonNullable<typeof triggers.cron> = {};
+    const expression = values.cronExpression.trim();
+    if (!saved.enabled) cron.enabled = true;
+    if (expression !== (saved.expression ?? '')) cron.expression = expression;
+    if (values.cronTimezone !== saved.timezone) {
+      cron.timezone = values.cronTimezone;
+    }
+    if (Object.keys(cron).length > 0) triggers.cron = cron;
+  }
+
+  if (Object.keys(triggers).length > 0) body.triggers = triggers;
+  return body;
+}

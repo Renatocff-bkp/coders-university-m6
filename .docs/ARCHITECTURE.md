@@ -23,7 +23,7 @@ Monorepo [Turborepo](https://turborepo.dev) + [Bun](https://bun.sh) workspaces c
 .
 ├── apps/
 │   ├── api/                 # NestJS (existe)
-│   └── web/                 # React + Vite (planejado)
+│   └── web/                 # React + Vite (existe)
 ├── packages/                # pacotes compartilhados (vazio por enquanto)
 ├── migrations/              # migrations Drizzle geradas a partir do schema da API
 ├── scripts/                 # scripts de suporte (ex.: cto-audit)
@@ -38,21 +38,23 @@ Monorepo [Turborepo](https://turborepo.dev) + [Bun](https://bun.sh) workspaces c
 
 ## Stack
 
-| Camada          | Tecnologia                                                            | Situação  |
-| --------------- | --------------------------------------------------------------------- | --------- |
-| Runtime / PM    | Node >= 24, Bun 1.4.5 (workspaces)                                    | existe    |
-| Orquestração    | Turborepo 2                                                           | existe    |
-| Backend         | NestJS 12 (ESM), `@nestjs/platform-express`                           | existe    |
-| Banco           | Postgres 17 (Docker Compose, porta `54322`)                           | existe    |
-| ORM             | Drizzle ORM + drizzle-kit, migrations em `/migrations`                | existe    |
-| Observabilidade | NestJS Observe (`@nestjs/observe`), opcional via `.env`               | existe    |
-| Testes          | Vitest (unitário e e2e), Supertest                                    | existe    |
-| Lint / format   | oxlint (`--type-aware`), Prettier                                     | existe    |
-| Frontend        | React + Vite + TypeScript                                             | planejado |
-| UI              | Tailwind CSS + shadcn/ui (ver [DESIGN_SYSTEM.md](DESIGN_SYSTEM.md))   | planejado |
-| Agentes (LLM)   | [Mastra](https://mastra.ai) (`@mastra/core`), atrás da `AgentFactory` | existe    |
-| Validação       | Zod 4 + `StandardSchemaValidationPipe`                                | existe    |
-| OpenAPI         | `@nestjs/swagger` (lê os schemas Zod via Standard Schema)             | existe    |
+| Camada          | Tecnologia                                                            | Situação |
+| --------------- | --------------------------------------------------------------------- | -------- |
+| Runtime / PM    | Node >= 24, Bun 1.4.5 (workspaces)                                    | existe   |
+| Orquestração    | Turborepo 2                                                           | existe   |
+| Backend         | NestJS 12 (ESM), `@nestjs/platform-express`                           | existe   |
+| Banco           | Postgres 17 (Docker Compose, porta `54322`)                           | existe   |
+| ORM             | Drizzle ORM + drizzle-kit, migrations em `/migrations`                | existe   |
+| Observabilidade | NestJS Observe (`@nestjs/observe`), opcional via `.env`               | existe   |
+| Testes          | Vitest (unitário e e2e), Supertest                                    | existe   |
+| Lint / format   | oxlint (`--type-aware`), Prettier                                     | existe   |
+| Frontend        | React 19 + Vite 8 + TypeScript, React Router 8 (data router)          | existe   |
+| UI              | Tailwind CSS 4 + shadcn/ui (ver [DESIGN_SYSTEM.md](DESIGN_SYSTEM.md)) | existe   |
+| Dados (web)     | TanStack Query 5, React Hook Form + Zod 4                             | existe   |
+| Testes (web)    | Vitest + Testing Library + MSW (jsdom); Playwright + axe (E2E)        | existe   |
+| Agentes (LLM)   | [Mastra](https://mastra.ai) (`@mastra/core`), atrás da `AgentFactory` | existe   |
+| Validação       | Zod 4 + `StandardSchemaValidationPipe`                                | existe   |
+| OpenAPI         | `@nestjs/swagger` (lê os schemas Zod via Standard Schema)             | existe   |
 
 ## apps/api (NestJS)
 
@@ -109,24 +111,39 @@ Princípios:
 | `agents`        | identidade e status (`agent_status`: `active`/`archived`); único parcial `lower(name)` entre ativos |
 | `agent_configs` | 1:1 com `agents`: instruções, modelo, `endpoint_enabled`, `cron_*`                                  |
 
-## apps/web (React + Vite) — planejado
+## apps/web (React + Vite)
 
 ```
-apps/web/src/
-├── main.tsx                 # bootstrap React
-├── app/                     # rotas, providers, layout
-├── features/                # um diretório por contexto: agents/, runs/, evaluations/
-│   └── agents/
-│       ├── components/
-│       ├── api.ts           # chamadas HTTP do contexto
-│       └── hooks.ts
-├── components/ui/           # componentes shadcn/ui
-└── lib/                     # cliente HTTP, utilitários
+apps/web/
+├── index.html               # script inline aplica o tema antes da primeira pintura
+├── vite.config.ts           # React, Tailwind, alias @/, proxy /api, preload da fonte
+├── playwright.config.ts     # E2E contra `vite preview` com a API interceptada
+├── scripts/check-bundle.mjs # bundle inicial ≤ 250 KB gzip, sem luxon/cronstrue (roda no build)
+├── e2e/                     # Playwright: fluxos, axe, teclado; screenshots.spec.ts (fora do gate)
+└── src/
+    ├── main.tsx             # bootstrap React + fontes
+    ├── app/                 # router (data router), layout (sidebar, breadcrumb, tema), providers, erros
+    ├── features/agents/
+    │   ├── pages/           # lista, detalhe, criar e editar (criar/editar via lazy)
+    │   ├── components/      # agents-table, agent-form, schedule-preview, archive-agent-dialog, ...
+    │   ├── api.ts           # chamadas HTTP do contexto
+    │   ├── hooks.ts         # TanStack Query (chaves ['agents','list'|'detail', ...])
+    │   ├── types.ts         # contrato da API (sem Zod, fica no bundle inicial)
+    │   ├── schemas.ts       # schema Zod do formulário (só no chunk do formulário)
+    │   ├── models.ts        # modelos permitidos com nomes amigáveis
+    │   ├── form-values.ts   # formulário ↔ POST/PATCH (diff do PATCH, regras da agenda)
+    │   └── search-params.ts # filtro e página na URL
+    ├── components/ui/       # componentes shadcn/ui
+    ├── hooks/               # useMediaQuery, useIsMobile, useCronTools
+    ├── lib/                 # api-client (ApiError), format (Intl pt-BR), cron (sob demanda), time-zones
+    └── test/                # setup, fixtures, API simulada (mock-api.ts) e handlers MSW
 ```
 
-- SPA servida pelo Vite; em desenvolvimento usa o proxy do Vite (`/api` → `http://localhost:8080`) para evitar CORS.
-- A URL da API vem de `VITE_API_URL`. Nenhum segredo vai para variáveis `VITE_*` (elas entram no bundle).
-- Estado do servidor (listas, detalhes, execuções) via biblioteca de data fetching com cache (ex.: TanStack Query); estado local de UI com React.
+- SPA servida pelo Vite. Em desenvolvimento e no `vite preview`, o proxy do Vite encaminha `/api` para `http://localhost:8080` **removendo o prefixo `/api`** (as rotas da API não têm prefixo), o que evita CORS. Em produção será preciso um reverse proxy equivalente ou `VITE_API_URL` absoluto + CORS na API (fora do escopo da spec 003).
+- A URL da API vem de `VITE_API_URL` (padrão `/api`). Nenhum segredo vai para variáveis `VITE_*` (elas entram no bundle).
+- Estado do servidor com TanStack Query (`staleTime` 30 s; `retry` só para rede/5xx; mutações sem retry); estado local de UI com React; filtro e página da lista na URL.
+- Agendas: `cron` (mesmo pacote e versão da API, via `cron/dist/time.js` para não puxar `child_process`) e `cronstrue` (`pt_BR`) carregados sob demanda.
+- A web espelha o contrato da API em `features/agents/types.ts`/`models.ts`; as fixtures de teste seguem o mesmo contrato. Se divergir, ver `packages/contracts` abaixo.
 - **Não** é Next.js: as skills `next-best-practices` não se aplicam; use `vercel-react-best-practices` nas partes de React.
 
 ## packages/
@@ -140,24 +157,26 @@ Só crie um pacote compartilhado quando o código for de fato usado pelas duas a
 
 ## Infraestrutura local
 
-| Serviço  | Como sobe             | Endereço                                                  |
-| -------- | --------------------- | --------------------------------------------------------- |
-| Postgres | `bun run infra:up`    | `postgresql://postgres:postgres@127.0.0.1:54322/postgres` |
-| API      | `bun run dev:api`     | `http://localhost:8080`                                   |
-| Web      | `bun run dev` (turbo) | `http://localhost:5173` (padrão do Vite)                  |
+| Serviço  | Como sobe          | Endereço                                                  |
+| -------- | ------------------ | --------------------------------------------------------- |
+| Postgres | `bun run infra:up` | `postgresql://postgres:postgres@127.0.0.1:54322/postgres` |
+| API      | `bun run dev:api`  | `http://localhost:8080`                                   |
+| Web      | `bun run dev:web`  | `http://localhost:5173` (proxy `/api` → API)              |
 
 ## Variáveis de ambiente
 
 Definidas em `.env` (copiar de `.env.example`). Nunca commite `.env`.
 
-| Variável             | App | Uso                                     |
-| -------------------- | --- | --------------------------------------- |
-| `NODE_ENV`           | api | ambiente                                |
-| `PORT`               | api | porta HTTP (8080)                       |
-| `DATABASE_URL`       | api | conexão Postgres                        |
-| `DATABASE_POOL_MAX`  | api | tamanho do pool                         |
-| `OBSERVE_APP_KEY`    | api | NestJS Observe (vazio = sem telemetria) |
-| `OBSERVE_APP_SECRET` | api | NestJS Observe                          |
-| `VITE_API_URL`       | web | URL base da API (planejado)             |
+| Variável             | App | Uso                                        |
+| -------------------- | --- | ------------------------------------------ |
+| `NODE_ENV`           | api | ambiente                                   |
+| `PORT`               | api | porta HTTP (8080)                          |
+| `DATABASE_URL`       | api | conexão Postgres                           |
+| `DATABASE_POOL_MAX`  | api | tamanho do pool                            |
+| `OBSERVE_APP_KEY`    | api | NestJS Observe (vazio = sem telemetria)    |
+| `OBSERVE_APP_SECRET` | api | NestJS Observe                             |
+| `ANTHROPIC_API_KEY`  | api | chave da Anthropic (modelos `anthropic/*`) |
+| `OPENAI_API_KEY`     | api | chave da OpenAI (modelos `openai/*`)       |
+| `VITE_API_URL`       | web | URL base da API (padrão `/api`)            |
 
-Variáveis de provedores de LLM serão adicionadas quando o provedor for definido.
+As chaves de LLM são lidas pela Mastra (model router) só na chamada ao modelo, ou seja, na execução (spec 002). O CRUD funciona sem elas.
