@@ -44,3 +44,9 @@ yarn-error.log*
 # Artefatos gerados pelos agentes (/cto-audit, security-deps-auditor)
 .cto-audit/
 .security-deps/
+
+# Playwright (apps/web) e revisão visual da spec 003
+test-results/
+playwright-report/
+blob-report/
+.qa/

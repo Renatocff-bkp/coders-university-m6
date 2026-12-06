@@ -6,7 +6,7 @@ Como agentes de código (Claude Code e similares) devem trabalhar neste reposit�
 
 ## Projeto em uma linha
 
-Monorepo Turborepo + Bun com uma API NestJS (`apps/api`) e uma interface React + Vite (`apps/web`, planejada) para criar, executar, atualizar e verificar nossos agentes de IA privados.
+Monorepo Turborepo + Bun com uma API NestJS (`apps/api`) e uma interface React + Vite (`apps/web`) para criar, executar, atualizar e verificar nossos agentes de IA privados.
 
 ## Documentos de contexto
 
@@ -58,6 +58,7 @@ Subagentes em `.claude/agents/`: `code-reviewer`, `cto-auditor`, `security-deps-
 | `.plans/<spec>-plan.md` | Planos aprovados de implementação     | versionado |
 | `.cto-audit/`           | Relatórios do `/cto-audit`            | ignorado   |
 | `.security-deps/`       | Relatórios do `security-deps-auditor` | ignorado   |
+| `.qa/<spec>/`           | Screenshots e relatório de revisão UI | ignorado   |
 
 ## Regras
 

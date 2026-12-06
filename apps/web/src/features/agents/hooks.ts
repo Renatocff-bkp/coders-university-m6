@@ -1,0 +1,101 @@
+import {
+  keepPreviousData,
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from '@tanstack/react-query';
+
+import {
+  archiveAgent,
+  createAgent,
+  getAgent,
+  listAgents,
+  updateAgent,
+} from './api';
+import type {
+  Agent,
+  AgentStatusFilter,
+  CreateAgentRequest,
+  UpdateAgentRequest,
+} from './types';
+import { PAGE_SIZE, pageToOffset } from './search-params';
+
+export const agentKeys = {
+  all: ['agents'] as const,
+  lists: () => [...agentKeys.all, 'list'] as const,
+  list: (params: { status: AgentStatusFilter; page: number }) =>
+    [...agentKeys.lists(), params] as const,
+  detail: (id: string) => [...agentKeys.all, 'detail', id] as const,
+};
+
+export function useAgents({
+  status,
+  page,
+}: {
+  status: AgentStatusFilter;
+  page: number;
+}) {
+  return useQuery({
+    queryKey: agentKeys.list({ status, page }),
+    queryFn: ({ signal }) =>
+      listAgents(
+        { status, limit: PAGE_SIZE, offset: pageToOffset(page) },
+        signal,
+      ),
+    placeholderData: keepPreviousData,
+  });
+}
+
+export function useAgent(id: string) {
+  return useQuery({
+    queryKey: agentKeys.detail(id),
+    queryFn: ({ signal }) => getAgent(id, signal),
+  });
+}
+
+export function useCreateAgent() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (body: CreateAgentRequest) => createAgent(body),
+    onSuccess: (agent) => {
+      queryClient.setQueryData(agentKeys.detail(agent.id), agent);
+      return queryClient.invalidateQueries({ queryKey: agentKeys.lists() });
+    },
+  });
+}
+
+export function useUpdateAgent(id: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (body: UpdateAgentRequest) => updateAgent(id, body),
+    onSuccess: (agent) => {
+      queryClient.setQueryData(agentKeys.detail(id), agent);
+      return queryClient.invalidateQueries({ queryKey: agentKeys.lists() });
+    },
+  });
+}
+
+export function useArchiveAgent(id: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: () => archiveAgent(id),
+    onSuccess: async () => {
+      // O DELETE responde 204: o detalhe é recarregado para mostrar o arquivado.
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: agentKeys.detail(id) }),
+        queryClient.invalidateQueries({ queryKey: agentKeys.lists() }),
+      ]);
+    },
+  });
+}
+
+/** Lê o agente fresco do servidor (usado para distinguir os dois `409`). */
+export function useFetchAgent() {
+  const queryClient = useQueryClient();
+  return (id: string): Promise<Agent> =>
+    queryClient.fetchQuery({
+      queryKey: agentKeys.detail(id),
+      queryFn: ({ signal }) => getAgent(id, signal),
+      staleTime: 0,
+    });
+}

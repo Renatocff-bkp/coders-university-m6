@@ -9,6 +9,8 @@ bun run infra:up          # Postgres via Docker
 bun run db:migrate        # aplica as migrations
 bun run dev               # sobe todas as apps (turbo)
 bun run dev:api           # só a API
+bun run dev:web           # só a web (http://localhost:5173, proxy /api → :8080)
+bunx playwright install chromium   # uma vez: navegador dos E2E da web
 ```
 
 Depois de clonar, recrie o espelho das skills para o Claude Code (PowerShell):
@@ -58,7 +60,7 @@ New-Item -ItemType Junction -Path .claude\skills -Target (Resolve-Path .agents\s
 
 Use `uuid` com `defaultRandom()` como chave primária, `timestamp with time zone` para datas (`created_at`, `updated_at`) e índices nas colunas de filtro/junção. Carregue a skill `supabase-postgres-best-practices` antes de mexer no schema.
 
-## Web (React + Vite) — quando a app existir
+## Web (React + Vite)
 
 - Organização por feature em `src/features/<contexto>/`; componentes genéricos em `src/components/`.
 - Componentes de UI vêm do shadcn/ui (ver [DESIGN_SYSTEM.md](DESIGN_SYSTEM.md)); não recrie botão, input, dialog etc.
@@ -66,12 +68,17 @@ Use `uuid` com `defaultRandom()` como chave primária, `timestamp with time zone
 - Formulários com validação Zod (mesmo schema do DTO, quando houver `packages/contracts`).
 - Trate sempre os estados de carregamento, vazio e erro.
 - Nada de segredo em variáveis `VITE_*`.
+- Contrato da API em `features/<contexto>/types.ts` (sem Zod); schemas Zod só onde o formulário usa, para não levar a biblioteca ao bundle inicial.
+- Bibliotecas pesadas e usadas só em algumas telas (ex.: `cron`/`luxon`, `cronstrue`) entram por `import()`; o `build` falha se o bundle inicial passar de 250 KB gzip ou contiver essas libs (`scripts/check-bundle.mjs`).
+- Lint com oxlint + plugins `react`, `jsx-a11y` e `typescript` (`.oxlintrc.json`): regras de acessibilidade são gate.
+- Testes de componente renderizam a app inteira em memória (`src/test/render.tsx`) com MSW sobre a API simulada de `src/test/mock-api.ts`; os E2E usam a mesma API simulada via `page.route` (`e2e/support/mock-api.ts`), sem Postgres.
+- Revisão visual: `bun run --filter=web screenshots` gera as telas nos dois temas e em 375/768/1280px em `.qa/003-web-agents-app/`.
 
 ## Testes
 
 - **Unitários** (`*.spec.ts`/`*.spec.tsx`) ao lado do código, com Vitest (`vi.fn()`, não `jest.fn()`). Cubra o comportamento que você mudou.
 - **E2E da API** em `apps/api/test/*.e2e-spec.ts` (Supertest) para fluxos HTTP; precisam do Postgres no ar.
-- **E2E da web** com Playwright quando houver fluxos críticos de UI.
+- **E2E da web** em `apps/web/e2e/*.spec.ts` (Playwright + `@axe-core/playwright`) contra o build de produção (`vite preview`), com a API interceptada; exigem `bunx playwright install chromium`.
 - Testes não chamam provedores de LLM reais: use fakes da abstração de execução.
 
 ## Git
