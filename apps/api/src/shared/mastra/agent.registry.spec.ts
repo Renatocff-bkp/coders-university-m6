@@ -1,15 +1,24 @@
 import { Agent } from '@mastra/core/agent';
 
 import { AgentFactory } from './agent.factory.js';
-import { AgentRegistry, type RegistrableAgent } from './agent.registry.js';
+import { AgentRegistry, type RegistrableVersion } from './agent.registry.js';
 import { createMastra } from './mastra.module.js';
 
-const saved: RegistrableAgent = {
-  id: '6f1c2c1e-0f0a-4a8e-9d4b-2b1f0c3d4e5f',
+const AGENT_ID = '6f1c2c1e-0f0a-4a8e-9d4b-2b1f0c3d4e5f';
+
+const v1: RegistrableVersion = {
+  agentId: AGENT_ID,
+  versionId: '11111111-1111-4111-8111-111111111111',
   name: 'Resumidor de PRs',
   instructions: 'Você resume pull requests.',
   model: 'anthropic/claude-sonnet-5-5',
-  updatedAt: new Date('2026-12-05T10:00:00Z'),
+};
+
+const v2: RegistrableVersion = {
+  ...v1,
+  versionId: '22222222-2222-4222-8222-222222222222',
+  instructions: 'Resuma em três tópicos.',
+  model: 'openai/gpt-5.6-luna',
 };
 
 function setup() {
@@ -19,81 +28,61 @@ function setup() {
 }
 
 describe('AgentRegistry', () => {
-  it('registra o agente na instância Mastra na primeira resolução, sem rede', async () => {
+  it('registra a versão na instância Mastra na primeira resolução, sem rede', async () => {
     const fetchSpy = vi.spyOn(globalThis, 'fetch');
     const { mastra, registry } = setup();
 
-    const agent = registry.resolve(saved);
+    const agent = registry.resolve(v1);
 
     expect(agent).toBeInstanceOf(Agent);
-    expect(agent.id).toBe(saved.id);
-    expect(mastra.getAgentById(saved.id)).toBe(agent);
-    expect(Object.keys(mastra.listAgents())).toEqual([saved.id]);
-    expect(registry.has(saved.id)).toBe(true);
-    expect(await agent.getInstructions()).toBe(saved.instructions);
+    expect(agent.id).toBe(v1.versionId);
+    expect(mastra.getAgentById(v1.versionId)).toBe(agent);
+    expect(registry.has(v1.versionId)).toBe(true);
+    expect(await agent.getInstructions()).toBe(v1.instructions);
     expect(fetchSpy).not.toHaveBeenCalled();
     fetchSpy.mockRestore();
   });
 
-  it('reaproveita a mesma instância enquanto o agente não muda', () => {
+  it('reaproveita a mesma instância para a mesma versão', () => {
     const { registry } = setup();
 
-    const first = registry.resolve(saved);
-    const second = registry.resolve({ ...saved });
-
-    expect(second).toBe(first);
+    expect(registry.resolve({ ...v1 })).toBe(registry.resolve(v1));
   });
 
-  it('substitui o agente quando o updatedAt salvo é mais novo', async () => {
+  it('mantém versões diferentes do mesmo agente lado a lado', async () => {
     const { mastra, registry } = setup();
-    const first = registry.resolve(saved);
 
-    const edited = registry.resolve({
-      ...saved,
-      instructions: 'Resuma em três tópicos.',
-      model: 'openai/gpt-5.6',
-      updatedAt: new Date('2026-12-05T11:00:00Z'),
-    });
+    const first = registry.resolve(v1);
+    const second = registry.resolve(v2);
 
-    expect(edited).not.toBe(first);
-    expect(mastra.getAgentById(saved.id)).toBe(edited);
-    expect(Object.keys(mastra.listAgents())).toEqual([saved.id]);
-    expect(await edited.getInstructions()).toBe('Resuma em três tópicos.');
-    const model = await edited.getModel();
-    expect(`${model.provider}/${model.modelId}`).toBe('openai/gpt-5.6');
+    expect(second).not.toBe(first);
+    expect(Object.keys(mastra.listAgents()).sort()).toEqual(
+      [v1.versionId, v2.versionId].sort(),
+    );
+    expect(await first.getInstructions()).toBe(v1.instructions);
+    const model = await second.getModel();
+    expect(`${model.provider}/${model.modelId}`).toBe(v2.model);
   });
 
-  it('ignora uma leitura mais antiga que a versão registrada', () => {
-    const { registry } = setup();
-    const current = registry.resolve(saved);
-
-    const stale = registry.resolve({
-      ...saved,
-      instructions: 'versão antiga',
-      updatedAt: new Date('2026-12-05T09:00:00Z'),
-    });
-
-    expect(stale).toBe(current);
-  });
-
-  it('evict tira o agente da instância Mastra', () => {
+  it('evictAgent tira todas as versões do agente', () => {
     const { mastra, registry } = setup();
-    registry.resolve(saved);
+    registry.resolve(v1);
+    registry.resolve(v2);
 
-    expect(registry.evict(saved.id)).toBe(true);
-    expect(registry.has(saved.id)).toBe(false);
+    expect(registry.evictAgent(AGENT_ID)).toBe(2);
+    expect(registry.has(v1.versionId)).toBe(false);
     expect(mastra.listAgents()).toEqual({});
-    expect(registry.evict(saved.id)).toBe(false);
+    expect(registry.evictAgent(AGENT_ID)).toBe(0);
   });
 
   it('registra de novo depois do evict', () => {
     const { mastra, registry } = setup();
-    const first = registry.resolve(saved);
-    registry.evict(saved.id);
+    const first = registry.resolve(v1);
+    registry.evictAgent(AGENT_ID);
 
-    const again = registry.resolve(saved);
+    const again = registry.resolve(v1);
 
     expect(again).not.toBe(first);
-    expect(mastra.getAgentById(saved.id)).toBe(again);
+    expect(mastra.getAgentById(v1.versionId)).toBe(again);
   });
 });

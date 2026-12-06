@@ -1,12 +1,14 @@
 import {
+  createsNewVersion,
   isEmptyUpdate,
   isValidCronExpression,
   isValidTimezone,
   mergeUpdate,
   resolveCreate,
+  runnableFor,
   validateDraft,
 } from './agent.rules.js';
-import type { Agent } from './agent.types.js';
+import type { StoredAgent } from './agent.types.js';
 
 const baseInput = {
   name: 'Resumidor',
@@ -14,13 +16,15 @@ const baseInput = {
   model: 'anthropic/claude-sonnet-5-5',
 };
 
-const savedAgent: Agent = {
+const savedAgent: StoredAgent = {
   id: '6f1c2c1e-0f0a-4a8e-9d4b-2b1f0c3d4e5f',
   name: 'Resumidor',
   description: 'desc',
   status: 'active',
   instructions: 'Resuma.',
   model: 'anthropic/claude-sonnet-5-5',
+  currentVersion: 1,
+  currentVersionId: '11111111-1111-4111-8111-111111111111',
   triggers: {
     endpoint: { enabled: true },
     cron: { enabled: false, expression: null, timezone: 'UTC' },
@@ -134,7 +138,7 @@ describe('agent.rules', () => {
         validateDraft(mergeUpdate(legacy, { name: 'Outro' })),
       ).toHaveLength(1);
       expect(
-        validateDraft(mergeUpdate(legacy, { model: 'openai/gpt-5.6' })),
+        validateDraft(mergeUpdate(legacy, { model: 'openai/gpt-5.6-luna' })),
       ).toEqual([]);
     });
   });
@@ -142,5 +146,77 @@ describe('agent.rules', () => {
   it('isEmptyUpdate detecta body vazio', () => {
     expect(isEmptyUpdate({})).toBe(true);
     expect(isEmptyUpdate({ name: 'x' })).toBe(false);
+  });
+
+  describe('createsNewVersion (spec 002, D3)', () => {
+    it('versiona quando mudam as instruções ou o modelo', () => {
+      expect(
+        createsNewVersion(savedAgent, {
+          ...savedAgent,
+          instructions: 'Outra.',
+        }),
+      ).toBe(true);
+      expect(
+        createsNewVersion(savedAgent, {
+          ...savedAgent,
+          model: 'openai/gpt-5.5',
+        }),
+      ).toBe(true);
+    });
+
+    it('não versiona com os mesmos valores ou só espaços nas pontas', () => {
+      expect(createsNewVersion(savedAgent, savedAgent)).toBe(false);
+      expect(
+        createsNewVersion(savedAgent, {
+          ...savedAgent,
+          instructions: `  ${savedAgent.instructions}\n`,
+        }),
+      ).toBe(false);
+    });
+  });
+
+  describe('runnableFor (spec 002, RF4)', () => {
+    const withKey = () => true;
+    const withoutKey = () => false;
+
+    it('executável quando ativo, manual ligado, modelo permitido e chave', () => {
+      expect(runnableFor(savedAgent, withKey)).toEqual({
+        manual: true,
+        reason: null,
+      });
+    });
+
+    it('aplica a ordem de precedência dos motivos', () => {
+      const everythingWrong = {
+        ...savedAgent,
+        status: 'archived' as const,
+        model: 'openai/gpt-4o',
+        triggers: {
+          ...savedAgent.triggers,
+          endpoint: { enabled: false },
+        },
+      };
+      expect(runnableFor(everythingWrong, withoutKey).reason).toBe('archived');
+      expect(
+        runnableFor({ ...everythingWrong, status: 'active' }, withoutKey)
+          .reason,
+      ).toBe('endpoint_disabled');
+      expect(
+        runnableFor({ ...savedAgent, model: 'openai/gpt-4o' }, withoutKey)
+          .reason,
+      ).toBe('model_not_allowed');
+      expect(runnableFor(savedAgent, withoutKey).reason).toBe(
+        'provider_key_missing',
+      );
+    });
+
+    it('consulta a chave do provedor do modelo', () => {
+      const hasKey = vi.fn((provider: string) => provider === 'openai');
+      expect(
+        runnableFor({ ...savedAgent, model: 'openai/gpt-5.5' }, hasKey).manual,
+      ).toBe(true);
+      expect(runnableFor(savedAgent, hasKey).manual).toBe(false);
+      expect(hasKey).toHaveBeenCalledWith('anthropic');
+    });
   });
 });

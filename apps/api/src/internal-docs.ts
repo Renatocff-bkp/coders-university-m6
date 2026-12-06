@@ -2,6 +2,7 @@ import type { INestApplication } from '@nestjs/common';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 
 import { AgentsInternalHttpModule } from './modules/agents/interfaces/http/internal/agents-internal-http.module.js';
+import { RunsInternalHttpModule } from './modules/runs/interfaces/http/internal/runs-internal-http.module.js';
 
 export const INTERNAL_DOCS_PATH = 'internal/docs';
 
@@ -15,11 +16,13 @@ export function setupInternalDocs(app: INestApplication): void {
   }
   const config = new DocumentBuilder()
     .setTitle('API interna')
-    .setDescription('Gestão dos agentes de IA (uso interno, sem autenticação).')
+    .setDescription(
+      'Gestão e execução dos agentes de IA (uso interno, sem autenticação).',
+    )
     .setVersion('1')
     .build();
   const document = SwaggerModule.createDocument(app, config, {
-    include: [AgentsInternalHttpModule],
+    include: [AgentsInternalHttpModule, RunsInternalHttpModule],
   });
   SwaggerModule.setup(INTERNAL_DOCS_PATH, app, document);
 }

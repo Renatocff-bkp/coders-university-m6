@@ -8,6 +8,20 @@
       "when": 1796496301199,
       "tag": "0000_create_agents",
       "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1796516617324,
+      "tag": "0001_agent_versions_and_runs",
+      "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1796516640246,
+      "tag": "0002_drop_config_instructions_model",
+      "breakpoints": true
     }
   ]
 }

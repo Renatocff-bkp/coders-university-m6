@@ -34,3 +34,12 @@ export class AgentValidationError extends AgentDomainError {
     super(issues.map((issue) => issue.message).join('; '));
   }
 }
+
+export class AgentVersionNotFoundError extends AgentDomainError {
+  constructor(
+    readonly agentId: string,
+    readonly number: number,
+  ) {
+    super('Versão não encontrada');
+  }
+}

@@ -21,18 +21,79 @@ export interface AgentTriggers {
   cron: CronTrigger;
 }
 
-/** Agente completo: identidade + configuração (1:1). */
-export interface Agent {
+/**
+ * Motivo de um agente não poder ser executado manualmente, na ordem de
+ * precedência (spec 002, RF4).
+ */
+export const RUNNABLE_REASONS = [
+  'archived',
+  'endpoint_disabled',
+  'model_not_allowed',
+  'provider_key_missing',
+] as const;
+export type RunnableReason = (typeof RUNNABLE_REASONS)[number];
+
+export type AgentRunnable =
+  { manual: true; reason: null } | { manual: false; reason: RunnableReason };
+
+/** Agente como está gravado: identidade + configuração + versão atual. */
+export interface StoredAgent {
   id: string;
   name: string;
   description: string;
   status: AgentStatus;
+  /** Instruções e modelo da versão atual. */
   instructions: string;
   model: string;
+  currentVersion: number;
+  currentVersionId: string;
   triggers: AgentTriggers;
   createdAt: Date;
   updatedAt: Date;
   archivedAt: Date | null;
+}
+
+/** Agente completo, com o que depende do ambiente (chaves de provedor). */
+export interface Agent extends StoredAgent {
+  runnable: AgentRunnable;
+}
+
+/** Configuração imutável usada por uma execução. */
+export interface AgentVersion {
+  id: string;
+  agentId: string;
+  number: number;
+  instructions: string;
+  model: string;
+  createdAt: Date;
+  current: boolean;
+}
+
+export type AgentVersionSummary = Omit<AgentVersion, 'instructions'>;
+
+export interface AgentVersionPage {
+  items: AgentVersionSummary[];
+  total: number;
+  limit: number;
+  offset: number;
+}
+
+export interface PageQuery {
+  limit: number;
+  offset: number;
+}
+
+/** Mudança num agente, para quem precisa reagir (ex.: o agendador de crons). */
+export interface AgentChange {
+  agentId: string;
+  kind: 'created' | 'updated' | 'archived';
+}
+
+/** Agenda de um agente ativo com cron ligado (o agendador cria um job por agenda). */
+export interface CronSchedule {
+  agentId: string;
+  expression: string;
+  timezone: string;
 }
 
 export interface TriggersInput {
@@ -61,6 +122,13 @@ export interface AgentDraft {
 
 export interface ListAgentsQuery {
   status: AgentStatusFilter;
+  limit: number;
+  offset: number;
+}
+
+export interface StoredAgentPage {
+  items: StoredAgent[];
+  total: number;
   limit: number;
   offset: number;
 }

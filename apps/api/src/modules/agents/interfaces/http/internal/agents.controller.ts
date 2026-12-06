@@ -25,22 +25,34 @@ import {
 
 import { AgentsService } from '../../../agents.service.js';
 import { AgentErrorsFilter } from './agent-errors.filter.js';
-import { presentAgent, presentAgentPage } from './agent.presenter.js';
+import {
+  presentAgent,
+  presentAgentPage,
+  presentVersion,
+  presentVersionPage,
+} from './agent.presenter.js';
 import {
   agentIdSchema,
   createAgentSchema,
   listAgentsQuerySchema,
+  pageQuerySchema,
   updateAgentSchema,
+  versionNumberSchema,
   type CreateAgentDto,
   type ListAgentsQueryDto,
+  type PageQueryDto,
   type UpdateAgentDto,
 } from './dto/agent-request.dto.js';
 import {
   agentPageResponseSchema,
   agentResponseSchema,
+  agentVersionPageResponseSchema,
+  agentVersionResponseSchema,
   errorResponseSchema,
   type AgentPageResponse,
   type AgentResponse,
+  type AgentVersionPageResponse,
+  type AgentVersionResponse,
 } from './dto/agent-response.dto.js';
 import { InternalValidationPipe } from './validation.js';
 
@@ -83,6 +95,30 @@ export class AgentsController {
     @Param('id', { schema: agentIdSchema }) id: string,
   ): Promise<AgentResponse> {
     return presentAgent(await this.agents.get(id));
+  }
+
+  @Get(':id/versions')
+  @ApiOperation({
+    summary: 'Lista as versões de um agente (mais nova primeiro)',
+  })
+  @ApiOkResponse({ standardSchema: agentVersionPageResponseSchema })
+  @ApiNotFoundResponse(notFound)
+  async listVersions(
+    @Param('id', { schema: agentIdSchema }) id: string,
+    @Query({ schema: pageQuerySchema }) query: PageQueryDto,
+  ): Promise<AgentVersionPageResponse> {
+    return presentVersionPage(await this.agents.listVersions(id, query));
+  }
+
+  @Get(':id/versions/:number')
+  @ApiOperation({ summary: 'Detalha uma versão de um agente' })
+  @ApiOkResponse({ standardSchema: agentVersionResponseSchema })
+  @ApiNotFoundResponse(notFound)
+  async getVersion(
+    @Param('id', { schema: agentIdSchema }) id: string,
+    @Param('number', { schema: versionNumberSchema }) number: number,
+  ): Promise<AgentVersionResponse> {
+    return presentVersion(await this.agents.getVersion(id, number));
   }
 
   @Patch(':id')

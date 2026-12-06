@@ -1,4 +1,4 @@
-// Handlers MSW dos 5 endpoints da API interna (spec 001), sobre a API simulada
+// Handlers MSW da API interna (specs 001 e 002), sobre a API simulada
 // compartilhada com os E2E. Os testes trocam respostas pontuais com
 // `server.use(...)` e o estado com `db.reset([...])`.
 import { http, HttpResponse } from 'msw';
@@ -10,7 +10,7 @@ export const API = '/api';
 export const db = new MockAgentsDb();
 
 export const handlers = [
-  http.all(`${API}/agents*`, async ({ request }) => {
+  http.all(`${API}/*`, async ({ request }) => {
     const url = new URL(request.url);
     const body =
       request.method === 'POST' || request.method === 'PATCH'

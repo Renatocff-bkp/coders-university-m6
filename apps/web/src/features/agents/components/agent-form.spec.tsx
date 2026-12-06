@@ -195,7 +195,7 @@ describe('formulário de agente', () => {
   });
 
   describe('editar', () => {
-    it('envia só as instruções alteradas e mostra "Alterações salvas" (CA11)', async () => {
+    it('envia só as instruções alteradas e avisa a versão criada (CA11, 002-CA27)', async () => {
       const bodies = captureBodies('patch');
       const { user, router } = renderApp(`/agents/${scheduledAgent.id}/edit`);
       const instructions = await screen.findByLabelText('Instruções');
@@ -206,13 +206,19 @@ describe('formulário de agente', () => {
         screen.getByRole('button', { name: 'Salvar alterações' }),
       );
 
-      expect(await screen.findByText('Alterações salvas')).toBeInTheDocument();
+      expect(
+        await screen.findByText('Alterações salvas — versão 4 criada'),
+      ).toBeInTheDocument();
       expect(bodies).toEqual([{ instructions: 'Novas instruções' }]);
       await waitFor(() =>
         expect(router.state.location.pathname).toBe(
           `/agents/${scheduledAgent.id}`,
         ),
       );
+      // O trilho do detalhe mostra a versão nova (002-CA27).
+      expect(
+        await screen.findByRole('link', { name: 'Versão 4' }),
+      ).toHaveAttribute('href', `/agents/${scheduledAgent.id}/versions`);
     });
 
     it('desligar a agenda envia só { enabled: false } (CA24)', async () => {

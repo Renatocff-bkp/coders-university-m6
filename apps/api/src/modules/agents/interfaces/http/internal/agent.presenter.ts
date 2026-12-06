@@ -1,7 +1,14 @@
-import type { Agent, AgentPage } from '../../../agent.types.js';
+import type {
+  Agent,
+  AgentPage,
+  AgentVersion,
+  AgentVersionPage,
+} from '../../../agent.types.js';
 import type {
   AgentPageResponse,
   AgentResponse,
+  AgentVersionPageResponse,
+  AgentVersionResponse,
 } from './dto/agent-response.dto.js';
 
 export function presentAgent(agent: Agent): AgentResponse {
@@ -12,6 +19,8 @@ export function presentAgent(agent: Agent): AgentResponse {
     status: agent.status,
     instructions: agent.instructions,
     model: agent.model,
+    currentVersion: agent.currentVersion,
+    runnable: { manual: agent.runnable.manual, reason: agent.runnable.reason },
     triggers: {
       endpoint: { enabled: agent.triggers.endpoint.enabled },
       cron: {
@@ -29,6 +38,32 @@ export function presentAgent(agent: Agent): AgentResponse {
 export function presentAgentPage(page: AgentPage): AgentPageResponse {
   return {
     items: page.items.map(presentAgent),
+    total: page.total,
+    limit: page.limit,
+    offset: page.offset,
+  };
+}
+
+export function presentVersion(version: AgentVersion): AgentVersionResponse {
+  return {
+    number: version.number,
+    model: version.model,
+    instructions: version.instructions,
+    createdAt: version.createdAt.toISOString(),
+    current: version.current,
+  };
+}
+
+export function presentVersionPage(
+  page: AgentVersionPage,
+): AgentVersionPageResponse {
+  return {
+    items: page.items.map((version) => ({
+      number: version.number,
+      model: version.model,
+      createdAt: version.createdAt.toISOString(),
+      current: version.current,
+    })),
     total: page.total,
     limit: page.limit,
     offset: page.offset,

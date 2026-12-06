@@ -6,5 +6,7 @@ export default defineConfig({
     globals: true,
     root: './',
     include: ['**/*.e2e-spec.ts'],
+    // Os arquivos e2e compartilham o mesmo Postgres e fazem TRUNCATE.
+    fileParallelism: false,
   },
 });

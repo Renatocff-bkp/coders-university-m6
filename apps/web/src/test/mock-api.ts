@@ -1,17 +1,32 @@
-// API interna simulada (contrato da spec 001) sobre um banco em memória. É a
-// mesma lógica para os testes de componente (MSW) e para os E2E (Playwright
-// `page.route`), para que os dois testem contra o mesmo comportamento.
+// API interna simulada (contrato das specs 001 e 002) sobre um banco em
+// memória. É a mesma lógica para os testes de componente (MSW) e para os E2E
+// (Playwright `page.route`), para que os dois testem contra o mesmo
+// comportamento.
 import type {
   Agent,
+  AgentVersion,
   CreateAgentRequest,
   UpdateAgentRequest,
 } from '../features/agents/types';
+import type { Run } from '../features/runs/types';
 import {
+  ALL_PROVIDER_KEYS,
   defaultAgents,
   errorBodies,
   fixtureId,
   pageOf,
+  runnableOf,
+  type ProviderKeys,
 } from './fixtures/agents';
+import {
+  AUTH_ERROR,
+  costOf,
+  makeRun,
+  MOCK_OUTPUT,
+  scheduledAgentRuns,
+  toSummary,
+  versionsOf,
+} from './fixtures/runs';
 
 export interface MockRequest {
   method: string;
@@ -26,16 +41,44 @@ export interface MockResponse {
   body?: unknown;
 }
 
+const REFUSALS = {
+  endpoint_disabled: 'A execução manual está desligada para este agente.',
+  model_not_allowed:
+    'O modelo deste agente não está mais disponível. Escolha outro antes de executar.',
+  provider_key_missing: (model: string) =>
+    `A chave do provedor ${model.startsWith('openai/') ? 'OpenAI' : 'Anthropic'} não está configurada na API.`,
+};
+
 export class MockAgentsDb {
   agents: Agent[] = [];
+  versions = new Map<string, AgentVersion[]>();
+  runs: Run[] = [];
+  providerKeys: ProviderKeys = { ...ALL_PROVIDER_KEYS };
+  /** Como as próximas execuções terminam. */
+  nextRunOutcome: 'succeeded' | 'failed' = 'succeeded';
+  /** `true` para segurar as execuções em `queued` (sem avançar nos GETs). */
+  holdRuns = false;
   private created = 0;
 
-  constructor(agents: Agent[] = defaultAgents) {
-    this.reset(agents);
+  constructor(
+    agents: Agent[] = defaultAgents,
+    runs: Run[] = scheduledAgentRuns,
+  ) {
+    this.reset(agents, runs);
   }
 
-  reset(agents: Agent[] = defaultAgents) {
+  reset(agents: Agent[] = defaultAgents, runs: Run[] = scheduledAgentRuns) {
     this.agents = agents.map((agent) => structuredClone(agent));
+    this.versions = new Map(
+      this.agents.map((agent) => [agent.id, versionsOf(agent)]),
+    );
+    const ids = new Set(this.agents.map((agent) => agent.id));
+    this.runs = runs
+      .filter((run) => ids.has(run.agentId))
+      .map((run) => structuredClone(run));
+    this.providerKeys = { ...ALL_PROVIDER_KEYS };
+    this.nextRunOutcome = 'succeeded';
+    this.holdRuns = false;
     this.created = 0;
   }
 
@@ -43,19 +86,54 @@ export class MockAgentsDb {
     return this.agents.find((agent) => agent.id === id);
   }
 
-  handle({ method, path, query, body }: MockRequest): MockResponse {
+  findRun(id: string) {
+    return this.runs.find((run) => run.id === id);
+  }
+
+  handle(request: MockRequest): MockResponse {
+    const { method, path } = request;
+    const runMatch = /^\/runs\/([^/]+)\/?$/.exec(path);
+    if (runMatch) {
+      if (method !== 'GET') return { status: 404, body: errorBodies.notFound };
+      return this.getRun(decodeURIComponent(runMatch[1]));
+    }
+    const sub = /^\/agents\/([^/]+)\/(runs|versions)(?:\/([^/]+))?\/?$/.exec(
+      path,
+    );
+    if (sub) {
+      const agent = this.find(decodeURIComponent(sub[1]));
+      if (!agent) return { status: 404, body: errorBodies.notFound };
+      return sub[2] === 'runs'
+        ? this.handleRuns(agent, request)
+        : this.handleVersions(agent, request, sub[3]);
+    }
+    return this.handleAgents(request);
+  }
+
+  /** Agente como a API devolve, com `runnable` calculado agora. */
+  present(agent: Agent): Agent {
+    return { ...agent, runnable: runnableOf(agent, this.providerKeys) };
+  }
+
+  private handleAgents({
+    method,
+    path,
+    query,
+    body,
+  }: MockRequest): MockResponse {
     const match = /^\/agents(?:\/([^/]+))?\/?$/.exec(path);
     if (!match) return { status: 404, body: errorBodies.notFound };
     const id = match[1] ? decodeURIComponent(match[1]) : undefined;
 
     if (!id && method === 'GET') {
+      const page = pageOf(this.agents, {
+        status: query.get('status') ?? 'active',
+        limit: Number(query.get('limit') ?? 20),
+        offset: Number(query.get('offset') ?? 0),
+      });
       return {
         status: 200,
-        body: pageOf(this.agents, {
-          status: query.get('status') ?? 'active',
-          limit: Number(query.get('limit') ?? 20),
-          offset: Number(query.get('offset') ?? 0),
-        }),
+        body: { ...page, items: page.items.map((a) => this.present(a)) },
       };
     }
     if (!id && method === 'POST')
@@ -64,7 +142,7 @@ export class MockAgentsDb {
 
     const agent = this.find(id);
     if (!agent) return { status: 404, body: errorBodies.notFound };
-    if (method === 'GET') return { status: 200, body: agent };
+    if (method === 'GET') return { status: 200, body: this.present(agent) };
     if (method === 'PATCH')
       return this.update(agent, body as UpdateAgentRequest);
     if (method === 'DELETE') {
@@ -75,6 +153,190 @@ export class MockAgentsDb {
       return { status: 204 };
     }
     return { status: 404, body: errorBodies.notFound };
+  }
+
+  private handleVersions(
+    agent: Agent,
+    { method, query }: MockRequest,
+    rawNumber?: string,
+  ): MockResponse {
+    if (method !== 'GET') return { status: 404, body: errorBodies.notFound };
+    const versions = this.versions.get(agent.id) ?? [];
+    if (rawNumber !== undefined) {
+      const number = Number(rawNumber);
+      if (!Number.isInteger(number) || number < 1) {
+        return {
+          status: 400,
+          body: errorBodies.badRequest([
+            { path: 'number', message: 'número inválido' },
+          ]),
+        };
+      }
+      const version = versions.find((v) => v.number === number);
+      return version
+        ? { status: 200, body: version }
+        : {
+            status: 404,
+            body: { ...errorBodies.notFound, message: 'Versão não encontrada' },
+          };
+    }
+    const limit = Number(query.get('limit') ?? 20);
+    const offset = Number(query.get('offset') ?? 0);
+    const sorted = [...versions].sort((a, b) => b.number - a.number);
+    return {
+      status: 200,
+      body: {
+        items: sorted
+          .slice(offset, offset + limit)
+          .map(({ instructions: _instructions, ...summary }) => summary),
+        total: sorted.length,
+        limit,
+        offset,
+      },
+    };
+  }
+
+  private handleRuns(
+    agent: Agent,
+    { method, query, body }: MockRequest,
+  ): MockResponse {
+    if (method === 'GET') {
+      const limit = Number(query.get('limit') ?? 20);
+      const offset = Number(query.get('offset') ?? 0);
+      const runs = this.runs
+        .filter((run) => run.agentId === agent.id)
+        .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+      runs.forEach((run) => this.advance(run));
+      return {
+        status: 200,
+        body: {
+          items: runs.slice(offset, offset + limit).map(toSummary),
+          total: runs.length,
+          limit,
+          offset,
+        },
+      };
+    }
+    if (method !== 'POST') return { status: 404, body: errorBodies.notFound };
+
+    const rawInput = (body as { input?: unknown } | undefined)?.input;
+    const input = typeof rawInput === 'string' ? rawInput.trim() : '';
+    if (input.length > 20_000) {
+      return {
+        status: 400,
+        body: errorBodies.badRequest([
+          {
+            path: 'input',
+            message:
+              'Muito grande: esperado que string tenha <=20000 caracteres',
+          },
+        ]),
+      };
+    }
+    const runnable = runnableOf(agent, this.providerKeys);
+    if (runnable.reason === 'archived') {
+      return { status: 409, body: errorBodies.archivedConflict };
+    }
+    if (runnable.reason !== null) {
+      const refusal = REFUSALS[runnable.reason];
+      return {
+        status: 422,
+        body: {
+          statusCode: 422,
+          error: 'Unprocessable Entity',
+          message:
+            typeof refusal === 'function' ? refusal(agent.model) : refusal,
+          reason: runnable.reason,
+        },
+      };
+    }
+    this.created += 1;
+    const now = new Date().toISOString();
+    const run = makeRun(agent, {
+      id: fixtureId(30_000 + this.created),
+      status: 'queued',
+      input: input || 'Execute sua tarefa conforme as suas instruções.',
+      output: null,
+      error: null,
+      finishReason: null,
+      inputTokens: null,
+      outputTokens: null,
+      totalTokens: null,
+      costUsd: null,
+      durationMs: null,
+      createdAt: now,
+      startedAt: null,
+      finishedAt: null,
+      steps: [],
+    });
+    this.runs.unshift(run);
+    return { status: 202, body: toSummary(run) };
+  }
+
+  private getRun(id: string): MockResponse {
+    const run = this.findRun(id);
+    if (!run) {
+      return /^[0-9a-f-]{36}$/i.test(id)
+        ? {
+            status: 404,
+            body: {
+              ...errorBodies.notFound,
+              message: 'Execução não encontrada',
+            },
+          }
+        : {
+            status: 400,
+            body: errorBodies.badRequest([
+              { path: 'id', message: 'UUID inválido' },
+            ]),
+          };
+    }
+    this.advance(run);
+    return { status: 200, body: run };
+  }
+
+  /** Cada leitura avança uma etapa: queued → running → terminada. */
+  private advance(run: Run) {
+    if (this.holdRuns) return;
+    const now = new Date().toISOString();
+    if (run.status === 'queued') {
+      Object.assign(run, { status: 'running', startedAt: now });
+      return;
+    }
+    if (run.status !== 'running') return;
+    const durationMs = 3_400;
+    if (this.nextRunOutcome === 'failed') {
+      Object.assign(run, {
+        status: 'failed',
+        error: AUTH_ERROR,
+        finishedAt: now,
+        durationMs,
+      });
+      return;
+    }
+    const inputTokens = 1200;
+    const outputTokens = 350;
+    Object.assign(run, {
+      status: 'succeeded',
+      output: MOCK_OUTPUT,
+      finishReason: 'stop',
+      inputTokens,
+      outputTokens,
+      totalTokens: inputTokens + outputTokens,
+      costUsd: costOf(run.model, inputTokens, outputTokens),
+      finishedAt: now,
+      durationMs,
+      steps: [
+        {
+          index: 0,
+          type: 'model',
+          text: MOCK_OUTPUT,
+          inputTokens,
+          outputTokens,
+          finishReason: 'stop',
+        },
+      ],
+    });
   }
 
   private nameTaken(name: string, exceptId?: string) {
@@ -98,6 +360,8 @@ export class MockAgentsDb {
       status: 'active',
       instructions: body.instructions,
       model: body.model,
+      currentVersion: 1,
+      runnable: { manual: true, reason: null },
       triggers: {
         endpoint: { enabled: body.triggers?.endpoint?.enabled ?? true },
         cron: {
@@ -111,7 +375,8 @@ export class MockAgentsDb {
       archivedAt: null,
     };
     this.agents.unshift(agent);
-    return { status: 201, body: agent };
+    this.versions.set(agent.id, versionsOf(agent));
+    return { status: 201, body: this.present(agent) };
   }
 
   private update(agent: Agent, body: UpdateAgentRequest): MockResponse {
@@ -120,12 +385,18 @@ export class MockAgentsDb {
     if (body.name !== undefined && this.nameTaken(body.name, agent.id)) {
       return { status: 409, body: errorBodies.nameConflict };
     }
+    const instructions = body.instructions ?? agent.instructions;
+    const model = body.model ?? agent.model;
+    const newVersion =
+      instructions.trim() !== agent.instructions.trim() ||
+      model !== agent.model;
     const cron = body.triggers?.cron;
     Object.assign(agent, {
       name: body.name ?? agent.name,
       description: body.description ?? agent.description,
-      instructions: body.instructions ?? agent.instructions,
-      model: body.model ?? agent.model,
+      instructions,
+      model,
+      currentVersion: agent.currentVersion + (newVersion ? 1 : 0),
       triggers: {
         endpoint: {
           enabled:
@@ -139,6 +410,20 @@ export class MockAgentsDb {
       },
       updatedAt: new Date().toISOString(),
     });
-    return { status: 200, body: agent };
+    if (newVersion) {
+      const versions = (this.versions.get(agent.id) ?? []).map((v) => ({
+        ...v,
+        current: false,
+      }));
+      versions.push({
+        number: agent.currentVersion,
+        instructions,
+        model,
+        createdAt: agent.updatedAt,
+        current: true,
+      });
+      this.versions.set(agent.id, versions);
+    }
+    return { status: 200, body: this.present(agent) };
   }
 }

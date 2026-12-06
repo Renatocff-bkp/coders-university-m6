@@ -1,10 +1,16 @@
 import { validateCronExpression } from 'cron';
 
-import { isAllowedModel } from '../../shared/mastra/models.js';
+import {
+  isAllowedModel,
+  providerOf,
+  type Provider,
+} from '../../shared/mastra/models.js';
 import { AgentValidationError, type ValidationIssue } from './agent.errors.js';
 import type {
-  Agent,
   AgentDraft,
+  AgentRunnable,
+  RunnableReason,
+  StoredAgent,
   CreateAgentInput,
   UpdateAgentInput,
 } from './agent.types.js';
@@ -51,7 +57,7 @@ export function resolveCreate(input: CreateAgentInput): AgentDraft {
 
 /** Mescla uma edição parcial com o estado salvo. */
 export function mergeUpdate(
-  current: Agent,
+  current: StoredAgent,
   input: UpdateAgentInput,
 ): AgentDraft {
   const cron = input.triggers?.cron;
@@ -127,4 +133,64 @@ export function assertValidDraft(draft: AgentDraft): void {
 
 function normalizeExpression(expression: string | undefined) {
   return expression === undefined ? undefined : expression.trim();
+}
+
+/**
+ * Uma edição cria nova versão quando muda o modelo ou as instruções (ignorando
+ * espaços nas pontas). Nome, descrição e triggers não versionam (spec 002, D3).
+ */
+export function createsNewVersion(
+  current: Pick<StoredAgent, 'instructions' | 'model'>,
+  draft: Pick<AgentDraft, 'instructions' | 'model'>,
+): boolean {
+  return (
+    draft.model !== current.model ||
+    draft.instructions.trim() !== current.instructions.trim()
+  );
+}
+
+/**
+ * Pode executar manualmente agora? O primeiro motivo da ordem de precedência
+ * vence: arquivado → execução manual desligada → modelo fora da lista → chave
+ * do provedor ausente (spec 002, RF4).
+ */
+export function runnableFor(
+  agent: Pick<StoredAgent, 'status' | 'model' | 'triggers'>,
+  hasProviderKey: (provider: Provider) => boolean,
+): AgentRunnable {
+  if (agent.status === 'archived') {
+    return { manual: false, reason: 'archived' };
+  }
+  if (!agent.triggers.endpoint.enabled) {
+    return { manual: false, reason: 'endpoint_disabled' };
+  }
+  return (
+    runtimeBlocker(agent.model, hasProviderKey) ?? {
+      manual: true,
+      reason: null,
+    }
+  );
+}
+
+/**
+ * O que impede de chamar o modelo, valendo para manual e cron: modelo fora da
+ * lista ou chave do provedor ausente. `null` se nada impede.
+ */
+export type RuntimeBlockerReason = Extract<
+  RunnableReason,
+  'model_not_allowed' | 'provider_key_missing'
+>;
+
+export function runtimeBlocker(
+  model: string,
+  hasProviderKey: (provider: Provider) => boolean,
+): { manual: false; reason: RuntimeBlockerReason } | null {
+  const provider = providerOf(model);
+  if (!isAllowedModel(model) || provider === null) {
+    return { manual: false, reason: 'model_not_allowed' };
+  }
+  if (!hasProviderKey(provider)) {
+    return { manual: false, reason: 'provider_key_missing' };
+  }
+  return null;
 }

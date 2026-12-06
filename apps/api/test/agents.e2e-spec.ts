@@ -15,6 +15,7 @@ import {
   DATABASE,
   type Database,
 } from '../src/shared/database/database.module.js';
+import { restoreProviderKeys, useProviderKeys } from './provider-keys.js';
 
 const MISSING_ID = '00000000-0000-4000-8000-000000000000';
 
@@ -63,9 +64,11 @@ describe('Agents (e2e)', () => {
 
   beforeEach(async () => {
     await db.execute(sql`TRUNCATE agents CASCADE`);
+    useProviderKeys();
   });
 
   afterAll(async () => {
+    restoreProviderKeys();
     await app.close();
   });
 
@@ -80,6 +83,8 @@ describe('Agents (e2e)', () => {
         status: 'active',
         instructions: validPayload.instructions,
         model: validPayload.model,
+        currentVersion: 1,
+        runnable: { manual: true, reason: null },
         triggers: validPayload.triggers,
         createdAt: expect.any(String),
         updatedAt: expect.any(String),
@@ -140,7 +145,9 @@ describe('Agents (e2e)', () => {
     });
 
     it('CA16: aceita modelo da lista e rejeita o que não está nela', async () => {
-      await create({ ...minimalPayload, model: 'openai/gpt-5.6' }).expect(201);
+      await create({ ...minimalPayload, model: 'openai/gpt-5.6-luna' }).expect(
+        201,
+      );
       await create({
         ...minimalPayload,
         name: 'Outro',
@@ -263,13 +270,16 @@ describe('Agents (e2e)', () => {
         .send({ instructions: 'Novas instruções' })
         .expect(200);
 
-      const { instructions, updatedAt, ...rest } = body;
+      // Mudar as instruções também cria a v2 (spec 002, RF2).
+      const { instructions, updatedAt, currentVersion, ...rest } = body;
       const {
         instructions: _oldInstructions,
         updatedAt: oldUpdatedAt,
+        currentVersion: _oldVersion,
         ...oldRest
       } = created.body;
       expect(instructions).toBe('Novas instruções');
+      expect(currentVersion).toBe(2);
       expect(rest).toEqual(oldRest);
       expect(new Date(updatedAt).getTime()).toBeGreaterThan(
         new Date(oldUpdatedAt).getTime(),
@@ -342,7 +352,7 @@ describe('Agents (e2e)', () => {
         name: 'Quebrado',
         description: '',
         instructions: 'x',
-        model: 'openai/gpt-5.6',
+        model: 'openai/gpt-5.6-luna',
         triggers: {
           endpoint: { enabled: true },
           cron: { enabled: true, expression: null, timezone: 'UTC' },
@@ -359,30 +369,34 @@ describe('Agents (e2e)', () => {
   });
 
   describe('registro na Mastra', () => {
-    it('registra o agente salvo, troca após edição e remove ao arquivar', async () => {
+    it('registra a versão atual, mantém versões lado a lado e remove ao arquivar', async () => {
       const service = app.get(AgentsService);
       const mastra = app.get(Mastra);
       const { body } = await create(minimalPayload).expect(201);
       const id = body.id as string;
 
       const first = await service.runtimeAgent(id);
-      expect(mastra.getAgentById(id)).toBe(first);
+      expect(mastra.getAgentById(first.id)).toBe(first);
       expect(await first.getInstructions()).toBe('Resuma.');
       expect(await service.runtimeAgent(id)).toBe(first);
 
       await http()
         .patch(`/agents/${id}`)
-        .send({ instructions: 'Resuma em tópicos.', model: 'openai/gpt-5.6' })
+        .send({
+          instructions: 'Resuma em tópicos.',
+          model: 'openai/gpt-5.6-luna',
+        })
         .expect(200);
       const edited = await service.runtimeAgent(id);
-      expect(edited).not.toBe(first);
-      expect(mastra.getAgentById(id)).toBe(edited);
+      expect(edited.id).not.toBe(first.id);
+      expect(mastra.getAgentById(first.id)).toBe(first);
       expect(await edited.getInstructions()).toBe('Resuma em tópicos.');
       const model = await edited.getModel();
-      expect(`${model.provider}/${model.modelId}`).toBe('openai/gpt-5.6');
+      expect(`${model.provider}/${model.modelId}`).toBe('openai/gpt-5.6-luna');
 
       await http().delete(`/agents/${id}`).expect(204);
-      expect(Object.keys(mastra.listAgents())).not.toContain(id);
+      expect(Object.keys(mastra.listAgents())).not.toContain(first.id);
+      expect(Object.keys(mastra.listAgents())).not.toContain(edited.id);
       await expect(service.runtimeAgent(id)).rejects.toThrow();
     });
   });

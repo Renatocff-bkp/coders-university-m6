@@ -46,7 +46,7 @@ describe('toValidationIssues', () => {
     const result = createAgentSchema.safeParse({
       name: '',
       instructions: 'x',
-      model: 'openai/gpt-5.6',
+      model: 'openai/gpt-5.6-luna',
       triggers: { webhook: {} },
     });
     expect(result.success).toBe(false);

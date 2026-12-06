@@ -57,3 +57,19 @@ export function pageToOffset(page: number): number {
 export function totalPages(total: number): number {
   return Math.max(1, Math.ceil(total / PAGE_SIZE));
 }
+
+/** Só a página na URL (`?page=2`), para as abas Execuções e Versões. */
+export function parsePageSearch(params: URLSearchParams): {
+  page: number;
+  invalid: boolean;
+} {
+  const raw = params.get('page');
+  if (raw === null) return { page: 1, invalid: false };
+  const page = Number(raw);
+  const valid = /^d+$/.test(raw) && Number.isSafeInteger(page) && page >= 1;
+  return { page: valid ? page : 1, invalid: !valid || raw === '1' };
+}
+
+export function buildPageSearch(page: number): string {
+  return page > 1 ? `?page=${page}` : '';
+}

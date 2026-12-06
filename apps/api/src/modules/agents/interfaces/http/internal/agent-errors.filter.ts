@@ -12,6 +12,7 @@ import {
   AgentNameConflictError,
   AgentNotFoundError,
   AgentValidationError,
+  AgentVersionNotFoundError,
 } from '../../../agent.errors.js';
 import { badRequestBody } from './validation.js';
 
@@ -35,7 +36,10 @@ export function toHttp(error: AgentDomainError): {
       body: badRequestBody(error.issues),
     };
   }
-  if (error instanceof AgentNotFoundError) {
+  if (
+    error instanceof AgentNotFoundError ||
+    error instanceof AgentVersionNotFoundError
+  ) {
     return httpError(HttpStatus.NOT_FOUND, 'Not Found', error.message);
   }
   if (

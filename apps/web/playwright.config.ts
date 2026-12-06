@@ -6,7 +6,7 @@ const PORT = 4173;
 // `page.route` (e2e/support/mock-api.ts): roda sem Postgres nem API.
 export default defineConfig({
   testDir: './e2e',
-  testIgnore: ['**/screenshots.spec.ts'],
+  testIgnore: ['**/screenshots*.spec.ts'],
   fullyParallel: true,
   forbidOnly: !!process.env.CI,
   retries: process.env.CI ? 1 : 0,

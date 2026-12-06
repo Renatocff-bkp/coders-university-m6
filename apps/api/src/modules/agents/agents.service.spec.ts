@@ -3,19 +3,23 @@ import {
   AgentNameConflictError,
   AgentNotFoundError,
   AgentValidationError,
+  AgentVersionNotFoundError,
 } from './agent.errors.js';
-import type { Agent } from './agent.types.js';
+import type { AgentChange, StoredAgent } from './agent.types.js';
 import type { AgentsRepository } from './agents.repository.js';
 import type { AgentRegistry } from '../../shared/mastra/agent.registry.js';
+import type { ProviderKeys } from '../../shared/mastra/provider-keys.js';
 import { AgentsService } from './agents.service.js';
 
-const agent: Agent = {
+const agent: StoredAgent = {
   id: '6f1c2c1e-0f0a-4a8e-9d4b-2b1f0c3d4e5f',
   name: 'Resumidor',
   description: '',
   status: 'active',
   instructions: 'Resuma.',
   model: 'anthropic/claude-sonnet-5-5',
+  currentVersion: 1,
+  currentVersionId: '11111111-1111-4111-8111-111111111111',
   triggers: {
     endpoint: { enabled: true },
     cron: { enabled: false, expression: null, timezone: 'UTC' },
@@ -32,16 +36,22 @@ function setup() {
     list: vi.fn(),
     update: vi.fn(),
     archive: vi.fn(),
+    listVersions: vi.fn(),
+    findVersion: vi.fn(),
   };
   const registry = {
     resolve: vi.fn(),
-    evict: vi.fn(),
+    evictAgent: vi.fn(),
   };
+  const providerKeys = { has: vi.fn(() => true) };
   const service = new AgentsService(
     repository as unknown as AgentsRepository,
     registry as unknown as AgentRegistry,
+    providerKeys as unknown as ProviderKeys,
   );
-  return { repository, registry, service };
+  const changes: AgentChange[] = [];
+  service.changes$.subscribe((change) => changes.push(change));
+  return { repository, registry, providerKeys, service, changes };
 }
 
 describe('AgentsService', () => {
@@ -56,7 +66,10 @@ describe('AgentsService', () => {
           instructions: 'Resuma.',
           model: 'anthropic/claude-sonnet-5-5',
         }),
-      ).resolves.toBe(agent);
+      ).resolves.toEqual({
+        ...agent,
+        runnable: { manual: true, reason: null },
+      });
       expect(repository.create).toHaveBeenCalledWith(
         expect.objectContaining({
           description: '',
@@ -84,7 +97,7 @@ describe('AgentsService', () => {
         service.create({
           name: 'x',
           instructions: 'y',
-          model: 'openai/gpt-5.6',
+          model: 'openai/gpt-5.6-luna',
         }),
       ).rejects.toBeInstanceOf(AgentNameConflictError);
     });
@@ -150,7 +163,7 @@ describe('AgentsService', () => {
       repository.findById.mockResolvedValue(agent);
       await service.archive(agent.id);
       expect(repository.archive).toHaveBeenCalledWith(agent.id);
-      expect(registry.evict).toHaveBeenCalledWith(agent.id);
+      expect(registry.evictAgent).toHaveBeenCalledWith(agent.id);
     });
 
     it('é idempotente para agente já arquivado', async () => {
@@ -158,7 +171,7 @@ describe('AgentsService', () => {
       repository.findById.mockResolvedValue({ ...agent, status: 'archived' });
       await service.archive(agent.id);
       expect(repository.archive).not.toHaveBeenCalled();
-      expect(registry.evict).toHaveBeenCalledWith(agent.id);
+      expect(registry.evictAgent).toHaveBeenCalledWith(agent.id);
     });
 
     it('lança AgentNotFoundError quando não existe', async () => {
@@ -167,7 +180,7 @@ describe('AgentsService', () => {
       await expect(service.archive(agent.id)).rejects.toBeInstanceOf(
         AgentNotFoundError,
       );
-      expect(registry.evict).not.toHaveBeenCalled();
+      expect(registry.evictAgent).not.toHaveBeenCalled();
     });
   });
 
@@ -179,7 +192,13 @@ describe('AgentsService', () => {
       registry.resolve.mockReturnValue(runtime);
 
       await expect(service.runtimeAgent(agent.id)).resolves.toBe(runtime);
-      expect(registry.resolve).toHaveBeenCalledWith(agent);
+      expect(registry.resolve).toHaveBeenCalledWith({
+        agentId: agent.id,
+        versionId: agent.currentVersionId,
+        name: agent.name,
+        instructions: agent.instructions,
+        model: agent.model,
+      });
     });
 
     it('recusa agente arquivado e garante que ele saia do registro', async () => {
@@ -190,7 +209,7 @@ describe('AgentsService', () => {
         AgentArchivedError,
       );
       expect(registry.resolve).not.toHaveBeenCalled();
-      expect(registry.evict).toHaveBeenCalledWith(agent.id);
+      expect(registry.evictAgent).toHaveBeenCalledWith(agent.id);
     });
 
     it('lança AgentNotFoundError quando não existe', async () => {
@@ -201,6 +220,82 @@ describe('AgentsService', () => {
         AgentNotFoundError,
       );
       expect(registry.resolve).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('runnable e changes$ (spec 002)', () => {
+    it('get informa provider_key_missing quando falta a chave', async () => {
+      const { repository, providerKeys, service } = setup();
+      repository.findById.mockResolvedValue(agent);
+      providerKeys.has.mockReturnValue(false);
+
+      const result = await service.get(agent.id);
+
+      expect(result.runnable).toEqual({
+        manual: false,
+        reason: 'provider_key_missing',
+      });
+      expect(providerKeys.has).toHaveBeenCalledWith('anthropic');
+    });
+
+    it('emite created, updated e archived', async () => {
+      const { repository, service, changes } = setup();
+      repository.create.mockResolvedValue(agent);
+      repository.findById.mockResolvedValue(agent);
+      repository.update.mockResolvedValue(agent);
+
+      await service.create({
+        name: 'Resumidor',
+        instructions: 'Resuma.',
+        model: 'anthropic/claude-sonnet-5-5',
+      });
+      await service.update(agent.id, { name: 'Outro' });
+      await service.archive(agent.id);
+
+      expect(changes).toEqual([
+        { agentId: agent.id, kind: 'created' },
+        { agentId: agent.id, kind: 'updated' },
+        { agentId: agent.id, kind: 'archived' },
+      ]);
+    });
+
+    it('não emite archived para agente que já estava arquivado', async () => {
+      const { repository, service, changes } = setup();
+      repository.findById.mockResolvedValue({ ...agent, status: 'archived' });
+      await service.archive(agent.id);
+      expect(changes).toEqual([]);
+    });
+  });
+
+  describe('versões', () => {
+    it('getVersion lança AgentVersionNotFoundError para número inexistente', async () => {
+      const { repository, service } = setup();
+      repository.findById.mockResolvedValue(agent);
+      repository.findVersion.mockResolvedValue(null);
+      await expect(service.getVersion(agent.id, 9)).rejects.toBeInstanceOf(
+        AgentVersionNotFoundError,
+      );
+    });
+
+    it('listVersions lança AgentNotFoundError para agente inexistente', async () => {
+      const { repository, service } = setup();
+      repository.findById.mockResolvedValue(null);
+      await expect(
+        service.listVersions(agent.id, { limit: 20, offset: 0 }),
+      ).rejects.toBeInstanceOf(AgentNotFoundError);
+      expect(repository.listVersions).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('runtimeBlocker', () => {
+    it('ignora arquivamento e endpoint e olha só modelo e chave', () => {
+      const { providerKeys, service } = setup();
+      expect(service.runtimeBlocker(agent)).toBeNull();
+      expect(service.runtimeBlocker({ model: 'openai/gpt-4o' })).toBe(
+        'model_not_allowed',
+      );
+      providerKeys.has.mockReturnValue(false);
+      expect(service.runtimeBlocker(agent)).toBe('provider_key_missing');
     });
   });
 });
