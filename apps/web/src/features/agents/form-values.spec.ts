@@ -16,7 +16,7 @@ const base: AgentFormValues = {
   name: '  Novo  ',
   description: '  Faz coisas  ',
   instructions: 'Instruções',
-  model: 'openai/gpt-5.6',
+  model: 'openai/gpt-5.6-luna',
   endpointEnabled: true,
   cronEnabled: false,
   cronExpression: '0 9 * * *',
@@ -29,7 +29,7 @@ describe('toCreateRequest', () => {
       name: 'Novo',
       description: 'Faz coisas',
       instructions: 'Instruções',
-      model: 'openai/gpt-5.6',
+      model: 'openai/gpt-5.6-luna',
       triggers: { endpoint: { enabled: true }, cron: { enabled: false } },
     });
   });

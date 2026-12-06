@@ -28,11 +28,15 @@ describe('detalhe do agente', () => {
       `/agents/${scheduledAgent.id}/edit`,
     );
     const run = screen.getByRole('button', { name: 'Executar' });
-    expect(run).toHaveAttribute('aria-disabled', 'true');
-    expect(run).toHaveAccessibleDescription(
-      'A execução estará disponível em breve.',
-    );
+    expect(run).not.toHaveAttribute('aria-disabled');
     const rail = screen.getByRole('complementary', { name: 'Configuração' });
+    expect(
+      within(rail).getByRole('link', { name: 'Versão 3' }),
+    ).toHaveAttribute('href', `/agents/${scheduledAgent.id}/versions`);
+    const tabs = screen.getByRole('navigation', { name: 'Seções do agente' });
+    expect(
+      within(tabs).getByRole('link', { name: 'Configuração' }),
+    ).toHaveAttribute('aria-current', 'page');
     expect(within(rail).getByText('Permitida')).toBeInTheDocument();
     expect(
       await within(rail).findByText(/segunda-feira a sexta-feira/),
@@ -43,7 +47,7 @@ describe('detalhe do agente', () => {
   it('mostra "Sem agenda" com o cron desligado', async () => {
     renderApp(`/agents/${manualAgent.id}`);
     expect(await screen.findByText('Sem agenda')).toBeInTheDocument();
-    expect(screen.getByText('GPT-5.6')).toBeInTheDocument();
+    expect(screen.getByText('GPT-5.6 Luna')).toBeInTheDocument();
   });
 
   it('agente arquivado não tem Editar nem Arquivar e mostra o aviso', async () => {

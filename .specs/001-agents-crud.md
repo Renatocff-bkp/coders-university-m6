@@ -26,7 +26,7 @@ Não há integrações externas: **nenhum endpoint é público** e não existe w
 
 - `apps/api` tem apenas o esqueleto: `AppModule`, `DatabaseModule` (global, tokens `DATABASE` / `DATABASE_POOL`) e `src/shared/database/schema.ts` vazio. Não há módulos de domínio nem migrations ainda.
 - `.docs/ARCHITECTURE.md` prevê `src/modules/agents/` (controller → service → dados) e validação com Zod via `StandardSchemaValidationPipe`. Esta spec detalha essa estrutura separando a **camada de interface** (`interfaces/http/internal/`) do domínio.
-- `.docs/BUSINESS.md` define `Agent` com status ativo/arquivado e `AgentVersion` imutável. **Nesta spec não há versões**: a edição atualiza o agente no lugar (ver Riscos). A configuração fica numa tabela separada (`agent_configs`), o que facilita introduzir `agent_versions` depois.
+- `.docs/BUSINESS.md` define `Agent` com status ativo/arquivado e `AgentVersion` imutável. **Nesta spec não há versões**: a edição atualiza o agente no lugar (ver Riscos). _A spec 002 introduziu `agent_versions`: mudar instruções ou modelo agora cria uma versão nova._ A configuração fica numa tabela separada (`agent_configs`), o que facilita introduzir `agent_versions` depois.
 - A camada de agentes (LLM) estava "a definir"; esta spec decide pela **Mastra** (`@mastra/core`).
 - Conferido em `@mastra/core@1.87.0`: `Agent` vem de `@mastra/core/agent` e recebe `{ id, name, instructions, model }`, com `model` aceitando a string `provider/model` do model router. A chave do provedor só é resolvida na chamada ao modelo, então montar o `Agent` não exige variável de ambiente nem rede.
 - `ARCHITECTURE.md` prevê OpenAPI via `@nestjs/swagger` "quando os primeiros endpoints de domínio existirem": são estes, então a spec inclui a documentação da API interna.

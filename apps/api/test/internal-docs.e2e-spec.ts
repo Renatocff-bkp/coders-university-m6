@@ -23,7 +23,7 @@ async function createApp(nodeEnv: string): Promise<INestApplication<App>> {
 }
 
 describe('Documentação interna (e2e)', () => {
-  it('serve /internal/docs fora de produção com os cinco endpoints', async () => {
+  it('serve /internal/docs fora de produção com os endpoints internos', async () => {
     const app = await createApp('development');
     try {
       await request(app.getHttpServer()).get('/internal/docs').expect(200);
@@ -40,8 +40,13 @@ describe('Documentação interna (e2e)', () => {
           'DELETE /agents/{id}',
           'GET /agents',
           'GET /agents/{id}',
+          'GET /agents/{id}/versions',
+          'GET /agents/{id}/versions/{number}',
+          'GET /agents/{id}/runs',
+          'GET /runs/{id}',
           'PATCH /agents/{id}',
           'POST /agents',
+          'POST /agents/{id}/runs',
         ].sort(),
       );
     } finally {

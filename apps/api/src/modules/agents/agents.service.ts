@@ -1,63 +1,94 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, type OnModuleDestroy } from '@nestjs/common';
+import { Subject, type Observable } from 'rxjs';
 
 import {
   AgentRegistry,
   type RuntimeAgent,
 } from '../../shared/mastra/agent.registry.js';
+import { ProviderKeys } from '../../shared/mastra/provider-keys.js';
 
 import {
   AgentArchivedError,
   AgentNotFoundError,
   AgentValidationError,
+  AgentVersionNotFoundError,
 } from './agent.errors.js';
 import {
   assertValidDraft,
   isEmptyUpdate,
   mergeUpdate,
   resolveCreate,
+  runnableFor,
+  runtimeBlocker,
+  type RuntimeBlockerReason,
 } from './agent.rules.js';
 import type {
   Agent,
+  AgentChange,
   AgentPage,
+  AgentVersion,
+  AgentVersionPage,
   CreateAgentInput,
+  CronSchedule,
   ListAgentsQuery,
+  PageQuery,
+  StoredAgent,
   UpdateAgentInput,
 } from './agent.types.js';
 import { AgentsRepository } from './agents.repository.js';
 
 /** Casos de uso de agentes. Independente da interface (HTTP interna ou pública). */
 @Injectable()
-export class AgentsService {
+export class AgentsService implements OnModuleDestroy {
+  private readonly changes = new Subject<AgentChange>();
+
+  /**
+   * Mudanças feitas por esta instância (criar, editar, arquivar). Outras
+   * instâncias não aparecem aqui: quem reage também precisa reler o banco.
+   */
+  readonly changes$: Observable<AgentChange> = this.changes.asObservable();
+
   constructor(
     private readonly repository: AgentsRepository,
     private readonly registry: AgentRegistry,
+    private readonly providerKeys: ProviderKeys,
   ) {}
+
+  onModuleDestroy(): void {
+    this.changes.complete();
+  }
 
   async create(input: CreateAgentInput): Promise<Agent> {
     const draft = resolveCreate(input);
     assertValidDraft(draft);
-    return this.repository.create(draft);
+    const created = await this.repository.create(draft);
+    this.changes.next({ agentId: created.id, kind: 'created' });
+    return this.withRunnable(created);
   }
 
-  list(query: ListAgentsQuery): Promise<AgentPage> {
-    return this.repository.list(query);
+  async list(query: ListAgentsQuery): Promise<AgentPage> {
+    const page = await this.repository.list(query);
+    return {
+      ...page,
+      items: page.items.map((agent) => this.withRunnable(agent)),
+    };
   }
 
   async get(id: string): Promise<Agent> {
-    const agent = await this.repository.findById(id);
-    if (!agent) {
-      throw new AgentNotFoundError(id);
-    }
-    return agent;
+    return this.withRunnable(await this.getStored(id));
   }
 
+  /**
+   * Edita um agente ativo. Mudar instruções ou modelo cria a versão seguinte
+   * (spec 002, D3); a decisão é tomada no repository, com a linha travada.
+   */
   async update(id: string, input: UpdateAgentInput): Promise<Agent> {
     if (isEmptyUpdate(input)) {
       throw new AgentValidationError([
         { path: '', message: 'informe ao menos um campo para editar' },
       ]);
     }
-    const current = await this.get(id);
+    const current = await this.getStored(id);
     if (current.status === 'archived') {
       throw new AgentArchivedError(id);
     }
@@ -69,28 +100,86 @@ export class AgentsService {
       // Arquivado entre a leitura e a escrita.
       throw new AgentArchivedError(id);
     }
-    return updated;
+    this.changes.next({ agentId: id, kind: 'updated' });
+    return this.withRunnable(updated);
   }
 
-  /** Soft delete idempotente. Também tira o agente do registro da Mastra. */
+  /** Soft delete idempotente. Também tira as versões do registro da Mastra. */
   async archive(id: string): Promise<void> {
-    const current = await this.get(id);
+    const current = await this.getStored(id);
     if (current.status === 'active') {
       await this.repository.archive(id);
+      this.changes.next({ agentId: id, kind: 'archived' });
     }
-    this.registry.evict(id);
+    this.registry.evictAgent(id);
+  }
+
+  async listVersions(id: string, page: PageQuery): Promise<AgentVersionPage> {
+    await this.getStored(id);
+    return this.repository.listVersions(id, page);
+  }
+
+  async getVersion(id: string, number: number): Promise<AgentVersion> {
+    await this.getStored(id);
+    const version = await this.repository.findVersion(id, number);
+    if (!version) {
+      throw new AgentVersionNotFoundError(id, number);
+    }
+    return version;
+  }
+
+  /** Agendas de cron dos agentes ativos; com `agentId`, só a dele. */
+  listCronSchedules(agentId?: string): Promise<CronSchedule[]> {
+    return this.repository.listCronSchedules(agentId);
   }
 
   /**
-   * Agente da Mastra montado a partir do estado salvo, registrado na instância
-   * `Mastra` do processo. Ponto de entrada da execução (spec 002); não executa.
+   * O que impede de chamar o modelo da versão atual, valendo para manual e
+   * cron (modelo fora da lista ou chave ausente). Ignora arquivamento e o
+   * trigger de endpoint. `null` se nada impede.
+   */
+  runtimeBlocker(
+    agent: Pick<StoredAgent, 'model'>,
+  ): RuntimeBlockerReason | null {
+    return (
+      runtimeBlocker(agent.model, (provider) => this.providerKeys.has(provider))
+        ?.reason ?? null
+    );
+  }
+
+  /**
+   * Agente da Mastra da versão atual, registrado na instância `Mastra` do
+   * processo. Não executa; a execução usa a versão gravada na Run.
    */
   async runtimeAgent(id: string): Promise<RuntimeAgent> {
-    const agent = await this.get(id);
+    const agent = await this.getStored(id);
     if (agent.status === 'archived') {
-      this.registry.evict(id);
+      this.registry.evictAgent(id);
       throw new AgentArchivedError(id);
     }
-    return this.registry.resolve(agent);
+    return this.registry.resolve({
+      agentId: agent.id,
+      versionId: agent.currentVersionId,
+      name: agent.name,
+      instructions: agent.instructions,
+      model: agent.model,
+    });
+  }
+
+  private async getStored(id: string): Promise<StoredAgent> {
+    const agent = await this.repository.findById(id);
+    if (!agent) {
+      throw new AgentNotFoundError(id);
+    }
+    return agent;
+  }
+
+  private withRunnable(agent: StoredAgent): Agent {
+    return {
+      ...agent,
+      runnable: runnableFor(agent, (provider) =>
+        this.providerKeys.has(provider),
+      ),
+    };
   }
 }

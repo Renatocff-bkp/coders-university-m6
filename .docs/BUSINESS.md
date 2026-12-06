@@ -32,9 +32,9 @@ Use estes termos no código, na API, na interface e nas specs. O modelo de dados
 | Termo         | Código (en)    | Significado                                                                                                                     |
 | ------------- | -------------- | ------------------------------------------------------------------------------------------------------------------------------- |
 | Agente        | `Agent`        | Um agente customizado: identidade (nome, slug, descrição) e status (ativo/arquivado).                                           |
-| Configuração  | `AgentConfig`  | Configuração atual de um agente (instruções, modelo, triggers). 1:1 com o agente; editada no lugar até existirem versões.       |
+| Configuração  | `AgentConfig`  | Configuração atual de um agente: aponta para a versão atual e guarda os triggers. 1:1 com o agente.                             |
 | Trigger       | `Trigger`      | Forma de disparar um agente: `endpoint` (execução manual pelo endpoint interno) e/ou `cron` (expressão de 5 campos + timezone). |
-| Versão        | `AgentVersion` | Configuração imutável de um agente: instruções, modelo, parâmetros e ferramentas. Toda execução usa uma.                        |
+| Versão        | `AgentVersion` | Configuração imutável de um agente: instruções e modelo (parâmetros e ferramentas no futuro). Numerada a partir de 1.           |
 | Ferramenta    | `Tool`         | Capacidade que o agente pode chamar durante a execução (ex.: busca HTTP, consulta a banco, servidor MCP).                       |
 | Execução      | `Run`          | Uma chamada do agente com uma entrada. Tem status, saída, erro, tokens, custo estimado e duração.                               |
 | Passo         | `RunStep`      | Evento dentro de uma execução: mensagem do modelo, chamada de ferramenta, resultado de ferramenta, erro.                        |
@@ -47,20 +47,22 @@ Use estes termos no código, na API, na interface e nas specs. O modelo de dados
 
 ## Formas de execução
 
-Ambas internas (a execução em si é da spec 002; a spec 001 só cadastra a configuração):
+Ambas internas (spec 002). A execução é assíncrona: a Run nasce `queued` e a interface acompanha o andamento.
 
 1. **Manual (endpoint)** — pela interface, o usuário abre os detalhes de um agente e clica em executar; a interface chama um endpoint interno da API. Permitido quando `triggers.endpoint.enabled = true` (padrão).
-2. **Automática (cron)** — o agente roda em background no horário de `triggers.cron` (`enabled`, `expression`, `timezone` IANA, padrão `UTC`).
+2. **Automática (cron)** — o agente roda em background no horário de `triggers.cron` (`enabled`, `expression`, `timezone` IANA, padrão `UTC`), com uma entrada padrão ("Execução agendada de {data} ({fuso})."). Se já há uma execução em andamento do agente, o disparo é pulado. Desligar a execução manual não impede o cron.
 
 **Não há integrações externas**: nenhum endpoint é público e não existe webhook para terceiros.
 
 ## Regras de negócio
 
-- Uma versão publicada **não é editada**: alterar um agente cria uma nova versão. _Ainda não implementado_: até a spec de versões, a edição atualiza a `AgentConfig` no lugar (spec 001).
+- Uma versão publicada **não é editada**: mudar as instruções ou o modelo de um agente cria a versão seguinte (spec 002). Mudar nome, descrição ou triggers não cria versão.
 - Não pode haver dois agentes **ativos** com o mesmo nome (sem diferenciar maiúsculas/minúsculas, após `trim`). Arquivados não bloqueiam o nome.
 - O modelo de um agente precisa estar na lista de modelos permitidos (`apps/api/src/shared/mastra/models.ts`).
 - Arquivar é soft delete e não altera os triggers; agentes arquivados não podem ser editados nem executados.
-- Toda execução registra **qual versão** do agente foi usada, para que o resultado seja reproduzível.
+- Toda execução registra **qual versão** do agente foi usada, para que o resultado seja reproduzível. Uma execução na fila roda a versão em que foi criada, mesmo que o agente seja editado antes.
+- O custo de uma execução é estimado pelos preços por token do modelo no momento da execução e gravado nela; mudar o preço depois não altera execuções antigas.
+- Um agente só é executável manualmente se estiver ativo, com execução manual ligada, modelo permitido e a chave do provedor configurada na API (nesta ordem de verificação).
 - Um agente arquivado não pode ser executado, mas seu histórico continua acessível.
 - Segredos usados por agentes (chaves de provedores de LLM, tokens de ferramentas) **nunca** aparecem na interface, em logs ou na resposta da API.
 
@@ -76,5 +78,5 @@ Decisões que ainda serão tomadas em specs (registre aqui quando forem resolvid
 
 - Como a chave de cada provedor de LLM é configurada. _Resolvido em parte (spec 001)_: agentes são geridos com a [Mastra](https://mastra.ai) (`@mastra/core`) e os provedores suportados são Anthropic e OpenAI, no formato `provider/model` do model router.
 - Autenticação de quem acessa a plataforma (usuário único, login próprio, SSO).
-- Execução síncrona (resposta na mesma requisição) ou assíncrona (fila + acompanhamento por streaming/polling).
+- ~~Execução síncrona ou assíncrona~~ _Resolvido (spec 002)_: assíncrona, em processo, com acompanhamento por polling.
 - Formato dos critérios de sucesso de um caso de teste (comparação exata, regex, avaliação por LLM).

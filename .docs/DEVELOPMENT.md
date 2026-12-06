@@ -46,9 +46,10 @@ New-Item -ItemType Junction -Path .claude\skills -Target (Resolve-Path .agents\s
 - Um módulo por contexto em `src/modules/<contexto>/` com `<contexto>.module.ts`, `.controller.ts`, `.service.ts`, `dto/` e testes ao lado (`*.spec.ts`).
 - Controller fino: valida entrada, chama o service, devolve DTO. Nada de query no controller.
 - Validação com Zod + `StandardSchemaValidationPipe` (`@Body({ schema })`, `@Param('id', { schema })`).
-- Erros de domínio viram exceções HTTP do Nest (`NotFoundException`, `ConflictException`, ...). Não vaze mensagens do banco ou do provedor de LLM para o cliente.
+- Erros de domínio são classes próprias (`agent.errors.ts`, `run.errors.ts`) e viram HTTP no filter da interface. Não vaze mensagens do banco ou do provedor de LLM para o cliente.
 - Acesso a dados via Drizzle injetando `DATABASE`. Operações que mudam mais de uma tabela usam transação (`db.transaction`).
-- Chamadas a LLM/ferramentas passam por uma abstração injetável, para que os testes usem um fake sem rede.
+- Chamadas a LLM/ferramentas passam pelo `AgentRunner` (token `AGENT_RUNNER`); os testes trocam por um fake com `overrideProvider`, sem rede.
+- Timers de fundo (cron, varredura) só ligam fora de `NODE_ENV=test`; os testes chamam `sync()`, `fire()` e `sweep()` direto, com `Clock` injetável.
 - Nunca logue segredos, prompts com dados sensíveis nem chaves de API.
 
 ### Banco (Drizzle)
@@ -72,12 +73,13 @@ Use `uuid` com `defaultRandom()` como chave primária, `timestamp with time zone
 - Bibliotecas pesadas e usadas só em algumas telas (ex.: `cron`/`luxon`, `cronstrue`) entram por `import()`; o `build` falha se o bundle inicial passar de 250 KB gzip ou contiver essas libs (`scripts/check-bundle.mjs`).
 - Lint com oxlint + plugins `react`, `jsx-a11y` e `typescript` (`.oxlintrc.json`): regras de acessibilidade são gate.
 - Testes de componente renderizam a app inteira em memória (`src/test/render.tsx`) com MSW sobre a API simulada de `src/test/mock-api.ts`; os E2E usam a mesma API simulada via `page.route` (`e2e/support/mock-api.ts`), sem Postgres.
-- Revisão visual: `bun run --filter=web screenshots` gera as telas nos dois temas e em 375/768/1280px em `.qa/003-web-agents-app/`.
+- Revisão visual: `bun run --filter=web screenshots` gera as telas nos dois temas em `.qa/003-web-agents-app/` (375/768/1280px) e `.qa/002-agent-runs/` (375/1280px).
+- Polling com `refetchInterval` do TanStack Query só enquanto há execução `queued`/`running`; com a aba oculta ele não refaz.
 
 ## Testes
 
 - **Unitários** (`*.spec.ts`/`*.spec.tsx`) ao lado do código, com Vitest (`vi.fn()`, não `jest.fn()`). Cubra o comportamento que você mudou.
-- **E2E da API** em `apps/api/test/*.e2e-spec.ts` (Supertest) para fluxos HTTP; precisam do Postgres no ar.
+- **E2E da API** em `apps/api/test/*.e2e-spec.ts` (Supertest) para fluxos HTTP; precisam do Postgres no ar. Os arquivos rodam em série (`fileParallelism: false`), porque fazem `TRUNCATE` no mesmo banco.
 - **E2E da web** em `apps/web/e2e/*.spec.ts` (Playwright + `@axe-core/playwright`) contra o build de produção (`vite preview`), com a API interceptada; exigem `bunx playwright install chromium`.
 - Testes não chamam provedores de LLM reais: use fakes da abstração de execução.
 

@@ -10,24 +10,20 @@ import {
 } from '@/components/ui/pagination';
 import { cn } from '@/lib/utils';
 
-import type { AgentStatusFilter } from '../types';
-import { buildListSearch } from '../search-params';
-
 interface ListPaginationProps {
-  status: AgentStatusFilter;
   page: number;
   totalPages: number;
+  /** Query string da página `target` (a página vive na URL). */
+  searchFor: (target: number) => string;
 }
 
 export function ListPagination({
-  status,
   page,
   totalPages,
+  searchFor,
 }: ListPaginationProps) {
   if (totalPages <= 1) return null;
-  const to = (target: number) => ({
-    search: buildListSearch({ status, page: target }),
-  });
+  const to = (target: number) => ({ search: searchFor(target) });
   const pages = visiblePages(page, totalPages);
 
   return (

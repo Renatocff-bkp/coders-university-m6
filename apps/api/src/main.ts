@@ -1,3 +1,6 @@
+// Primeiro import: o `.env` precisa estar carregado antes dos módulos.
+import './load-env.js';
+
 import { NestFactory } from '@nestjs/core';
 import { AppModule, ObserveInstrument } from './app.module.js';
 import { setupInternalDocs } from './internal-docs.js';

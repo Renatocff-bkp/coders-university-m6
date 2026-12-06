@@ -76,7 +76,7 @@ export function AgentsListPage() {
 
       {query.data && query.data.items.length > 0 && (
         <ListPagination
-          status={status}
+          searchFor={(target) => buildListSearch({ status, page: target })}
           page={Math.min(page, pages)}
           totalPages={pages}
         />

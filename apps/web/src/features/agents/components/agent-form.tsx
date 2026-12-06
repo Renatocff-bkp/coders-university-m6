@@ -185,7 +185,11 @@ export function AgentForm({ agent }: AgentFormProps) {
           return;
         }
         const saved = await updateMutation.mutateAsync(body);
-        toast.success('Alterações salvas');
+        toast.success(
+          saved.currentVersion > agent.currentVersion
+            ? `Alterações salvas — versão ${saved.currentVersion} criada`
+            : 'Alterações salvas',
+        );
         leaveTo(`/agents/${saved.id}`);
       } else {
         const saved = await createMutation.mutateAsync(toCreateRequest(values));

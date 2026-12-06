@@ -1,6 +1,12 @@
 import { Agent } from '@mastra/core/agent';
 import { AgentFactory } from './agent.factory.js';
-import { ALLOWED_MODELS, isAllowedModel } from './models.js';
+import {
+  ALLOWED_MODELS,
+  estimateCostUsd,
+  isAllowedModel,
+  pricingOf,
+  providerOf,
+} from './models.js';
 
 describe('AgentFactory', () => {
   const factory = new AgentFactory();
@@ -33,11 +39,38 @@ describe('models', () => {
       'anthropic/claude-opus-5-5',
       'anthropic/claude-sonnet-5-5',
       'anthropic/claude-haiku-5-5',
-      'openai/gpt-5.6',
+      'openai/gpt-5.6-sol',
+      'openai/gpt-5.6-terra',
+      'openai/gpt-5.6-luna',
       'openai/gpt-5.5',
       'openai/gpt-5.4-mini',
     ]);
-    expect(isAllowedModel('openai/gpt-5.6')).toBe(true);
+    expect(isAllowedModel('openai/gpt-5.6-luna')).toBe(true);
+    // Sem preço oficial na OpenAI: substituído pelas variantes (I1 da 002).
+    expect(isAllowedModel('openai/gpt-5.6')).toBe(false);
     expect(isAllowedModel('openai/gpt-4o')).toBe(false);
+  });
+
+  it('todo modelo permitido tem preço e provedor conhecido', () => {
+    for (const model of ALLOWED_MODELS) {
+      expect(pricingOf(model), model).not.toBeNull();
+      expect(providerOf(model), model).not.toBeNull();
+    }
+    expect(providerOf('anthropic/claude-haiku-5-5')).toBe('anthropic');
+    expect(providerOf('openai/gpt-5.5')).toBe('openai');
+    expect(providerOf('google/gemini')).toBeNull();
+  });
+
+  it('estima o custo em USD com 6 casas', () => {
+    // 1.000 × 2 / 1M + 500 × 10 / 1M = 0,002 + 0,005
+    expect(estimateCostUsd('anthropic/claude-sonnet-5-5', 1000, 500)).toBe(
+      0.007,
+    );
+    // 123 × 0,1 / 1M + 45 × 0,5 / 1M = 0,0000123 + 0,0000225 → 0,000035
+    expect(estimateCostUsd('anthropic/claude-haiku-5-5', 123, 45)).toBe(
+      0.000035,
+    );
+    expect(estimateCostUsd('openai/gpt-4o', 1000, 500)).toBeNull();
+    expect(estimateCostUsd('openai/gpt-5.5', null, 500)).toBeNull();
   });
 });

@@ -47,6 +47,14 @@ export const listAgentsQuerySchema = z.object({
 
 export const agentIdSchema = z.uuid();
 
+export const versionNumberSchema = z.coerce.number().int().min(1);
+
+export const pageQuerySchema = z.object({
+  limit: z.coerce.number().int().min(1).max(100).default(20),
+  offset: z.coerce.number().int().min(0).default(0),
+});
+
 export type CreateAgentDto = z.infer<typeof createAgentSchema>;
 export type UpdateAgentDto = z.infer<typeof updateAgentSchema>;
 export type ListAgentsQueryDto = z.infer<typeof listAgentsQuerySchema>;
+export type PageQueryDto = z.infer<typeof pageQuerySchema>;

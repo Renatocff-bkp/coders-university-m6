@@ -84,3 +84,36 @@ export function formatCount(value: number): string {
 function toDate(value: string | Date): Date {
   return typeof value === 'string' ? new Date(value) : value;
 }
+
+const usdFormatter = new Intl.NumberFormat(LOCALE, {
+  style: 'currency',
+  currency: 'USD',
+  minimumFractionDigits: 2,
+  maximumFractionDigits: 4,
+});
+
+/** Custo estimado em USD, até 4 casas ("—" quando nulo). */
+export function formatCostUsd(value: number | null): string {
+  if (value === null) return '—';
+  if (value > 0 && value < 0.0001) return `< ${usdFormatter.format(0.0001)}`;
+  return usdFormatter.format(value);
+}
+
+const secondsFormatter = new Intl.NumberFormat(LOCALE, {
+  maximumFractionDigits: 1,
+});
+
+/** Duração legível ("820 ms", "4,8 s", "2 min 5 s"; "—" quando nula). */
+export function formatDuration(ms: number | null): string {
+  if (ms === null) return '—';
+  if (ms < 1_000) return `${ms} ms`;
+  if (ms < 60_000) return `${secondsFormatter.format(ms / 1_000)} s`;
+  const minutes = Math.floor(ms / 60_000);
+  const seconds = Math.round((ms % 60_000) / 1_000);
+  return seconds > 0 ? `${minutes} min ${seconds} s` : `${minutes} min`;
+}
+
+/** Contagem de tokens ("—" quando nula). */
+export function formatTokens(value: number | null): string {
+  return value === null ? '—' : formatCount(value);
+}

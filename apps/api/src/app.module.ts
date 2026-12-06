@@ -1,6 +1,7 @@
 import { Module } from '@nestjs/common';
 import { createObserveModule } from '@nestjs/observe';
 import { AgentsInternalHttpModule } from './modules/agents/interfaces/http/internal/agents-internal-http.module.js';
+import { RunsInternalHttpModule } from './modules/runs/interfaces/http/internal/runs-internal-http.module.js';
 import { DatabaseModule } from './shared/database/database.module.js';
 import { MastraModule } from './shared/mastra/mastra.module.js';
 
@@ -19,6 +20,7 @@ export const { ObserveModule, ObserveInstrument } = createObserveModule();
     DatabaseModule,
     MastraModule,
     AgentsInternalHttpModule,
+    RunsInternalHttpModule,
   ],
 })
 export class AppModule {}

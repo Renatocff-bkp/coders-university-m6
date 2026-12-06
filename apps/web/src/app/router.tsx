@@ -1,6 +1,9 @@
 import { createBrowserRouter, redirect, type RouteObject } from 'react-router';
 
-import { AgentDetailPage } from '@/features/agents/pages/agent-detail-page';
+import {
+  AgentConfigTab,
+  AgentDetailLayout,
+} from '@/features/agents/pages/agent-detail-page';
 import { AgentsListPage } from '@/features/agents/pages/agents-list-page';
 
 import { AppLayout } from './layout';
@@ -28,7 +31,40 @@ export const routes: RouteObject[] = [
             },
             HydrateFallback: PageFallback,
           },
-          { path: ':id', element: <AgentDetailPage /> },
+          {
+            path: ':id',
+            element: <AgentDetailLayout />,
+            children: [
+              { index: true, element: <AgentConfigTab /> },
+              {
+                path: 'runs',
+                lazy: async () => {
+                  const { AgentRunsTab } =
+                    await import('@/features/agents/pages/agent-runs-tab');
+                  return { Component: AgentRunsTab };
+                },
+                HydrateFallback: PageFallback,
+              },
+              {
+                path: 'versions',
+                lazy: async () => {
+                  const { AgentVersionsTab } =
+                    await import('@/features/agents/pages/agent-versions-tab');
+                  return { Component: AgentVersionsTab };
+                },
+                HydrateFallback: PageFallback,
+              },
+            ],
+          },
+          {
+            path: ':id/versions/:number',
+            lazy: async () => {
+              const { AgentVersionPage } =
+                await import('@/features/agents/pages/agent-version-page');
+              return { Component: AgentVersionPage };
+            },
+            HydrateFallback: PageFallback,
+          },
           {
             path: ':id/edit',
             lazy: async () => {
@@ -39,6 +75,14 @@ export const routes: RouteObject[] = [
             HydrateFallback: PageFallback,
           },
         ],
+      },
+      {
+        path: 'runs/:id',
+        lazy: async () => {
+          const { RunPage } = await import('@/features/runs/pages/run-page');
+          return { Component: RunPage };
+        },
+        HydrateFallback: PageFallback,
       },
       { path: '*', element: <NotFoundPage /> },
     ],

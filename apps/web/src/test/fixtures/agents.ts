@@ -1,6 +1,11 @@
-// Fixtures que seguem o contrato da API interna (spec 001). Compartilhadas
+// Fixtures que seguem o contrato da API interna (specs 001 e 002). Compartilhadas
 // pelos testes de componente (MSW) e pelos E2E (Playwright `page.route`).
-import type { Agent, AgentPage } from '../../features/agents/types';
+import type {
+  Agent,
+  AgentPage,
+  AgentRunnable,
+} from '../../features/agents/types';
+import { isKnownModel } from '../../features/agents/models';
 
 export const BASE_DATE = '2026-12-01T12:00:00.000Z';
 
@@ -26,15 +31,43 @@ export function makeAgent(overrides: Partial<Agent> = {}): Agent {
       endpoint: { enabled: true },
       cron: { enabled: false, expression: null, timezone: 'UTC' },
     },
+    currentVersion: 1,
+    runnable: { manual: true, reason: null },
     createdAt: BASE_DATE,
     updatedAt: BASE_DATE,
     archivedAt: null,
   };
-  return {
+  const agent: Agent = {
     ...base,
     ...overrides,
     triggers: overrides.triggers ?? base.triggers,
   };
+  return {
+    ...agent,
+    runnable: overrides.runnable ?? runnableOf(agent, ALL_PROVIDER_KEYS),
+  };
+}
+
+export type ProviderKeys = Record<'anthropic' | 'openai', boolean>;
+
+export const ALL_PROVIDER_KEYS: ProviderKeys = {
+  anthropic: true,
+  openai: true,
+};
+
+/** Mesmas regras e precedência da API (spec 002, RF4). */
+export function runnableOf(
+  agent: Pick<Agent, 'status' | 'model' | 'triggers'>,
+  keys: ProviderKeys,
+): AgentRunnable {
+  if (agent.status === 'archived') return { manual: false, reason: 'archived' };
+  if (!agent.triggers.endpoint.enabled)
+    return { manual: false, reason: 'endpoint_disabled' };
+  if (!isKnownModel(agent.model))
+    return { manual: false, reason: 'model_not_allowed' };
+  const provider = agent.model.startsWith('openai/') ? 'openai' : 'anthropic';
+  if (!keys[provider]) return { manual: false, reason: 'provider_key_missing' };
+  return { manual: true, reason: null };
 }
 
 /** Agente ativo com agenda em dias úteis às 9h (São Paulo). */
@@ -45,6 +78,7 @@ export const scheduledAgent = makeAgent({
   instructions:
     'Você é um assistente que lê cada pull request aberto e escreve um resumo em português.\n\nAponte riscos, testes ausentes e mudanças de contrato.',
   model: 'anthropic/claude-sonnet-5-5',
+  currentVersion: 3,
   triggers: {
     endpoint: { enabled: true },
     cron: {
@@ -60,7 +94,7 @@ export const manualAgent = makeAgent({
   id: fixtureId(2),
   name: 'Triagem de issues',
   description: 'Classifica issues novas por área e prioridade.',
-  model: 'openai/gpt-5.6',
+  model: 'openai/gpt-5.6-luna',
 });
 
 /** Agente arquivado. */

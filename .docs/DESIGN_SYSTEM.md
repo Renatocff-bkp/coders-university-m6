@@ -42,28 +42,28 @@ Padrão visual e de componentes da `apps/web` (criada na spec 003). Atualize est
 
 ## Componentes instalados
 
-| Componente              | Caminho (`apps/web/src/components/ui/`) | Onde é usado                                    |
-| ----------------------- | --------------------------------------- | ----------------------------------------------- |
-| `Button`                | `button.tsx`                            | Ações                                           |
-| `DropdownMenu`          | `dropdown-menu.tsx`                     | "Mais ações" no detalhe                         |
-| `Field`, `Label`        | `field.tsx`, `label.tsx`                | Formulário de agente (no lugar de `Form`)       |
-| `Input`, `Textarea`     | `input.tsx`, `textarea.tsx`             | Formulário                                      |
-| `Select`                | `select.tsx`                            | Modelo                                          |
-| `Switch`                | `switch.tsx`                            | Execução manual / agenda                        |
-| `Popover` + `Command`   | `popover.tsx`, `command.tsx`            | Combobox de fuso horário                        |
-| `Table`                 | `table.tsx`                             | Lista de agentes (≥ 640px)                      |
-| `Badge`                 | `badge.tsx`                             | Status e modos (variante extra `success`)       |
-| `Pagination`            | `pagination.tsx`                        | Estrutura da paginação (links do router)        |
-| `Tabs`                  | `tabs.tsx`                              | Disponível; o filtro de status usa links        |
-| `Separator`             | `separator.tsx`                         | Divisões no detalhe e no formulário             |
-| `AlertDialog`           | `alert-dialog.tsx`                      | Confirmar arquivamento e descarte de alterações |
-| `Dialog`, `Sheet`       | `dialog.tsx`, `sheet.tsx`               | Base do `Command` e sidebar no mobile           |
-| `Sonner`                | `sonner.tsx`                            | Toasts (segue o tema da app)                    |
-| `Alert`                 | `alert.tsx`                             | Erros de carregamento e de formulário           |
-| `Skeleton`, `Spinner`   | `skeleton.tsx`, `spinner.tsx`           | Carregamento                                    |
-| `Empty`                 | `empty.tsx`                             | Estados vazios                                  |
-| `Tooltip`               | `tooltip.tsx`                           | "Executar" indisponível, sidebar recolhida      |
-| `Sidebar`, `Breadcrumb` | `sidebar.tsx`, `breadcrumb.tsx`         | Navegação                                       |
+| Componente              | Caminho (`apps/web/src/components/ui/`) | Onde é usado                                             |
+| ----------------------- | --------------------------------------- | -------------------------------------------------------- |
+| `Button`                | `button.tsx`                            | Ações                                                    |
+| `DropdownMenu`          | `dropdown-menu.tsx`                     | "Mais ações" no detalhe                                  |
+| `Field`, `Label`        | `field.tsx`, `label.tsx`                | Formulário de agente (no lugar de `Form`)                |
+| `Input`, `Textarea`     | `input.tsx`, `textarea.tsx`             | Formulário                                               |
+| `Select`                | `select.tsx`                            | Modelo                                                   |
+| `Switch`                | `switch.tsx`                            | Execução manual / agenda                                 |
+| `Popover` + `Command`   | `popover.tsx`, `command.tsx`            | Combobox de fuso horário                                 |
+| `Table`                 | `table.tsx`                             | Lista de agentes (≥ 640px)                               |
+| `Badge`                 | `badge.tsx`                             | Status e modos (variantes extras `success` e `info`)     |
+| `Pagination`            | `pagination.tsx`                        | Estrutura da paginação (links do router)                 |
+| `Tabs`                  | `tabs.tsx`                              | Disponível; filtro e abas do detalhe usam links          |
+| `Separator`             | `separator.tsx`                         | Divisões no detalhe e no formulário                      |
+| `AlertDialog`           | `alert-dialog.tsx`                      | Confirmar arquivamento e descarte de alterações          |
+| `Dialog`, `Sheet`       | `dialog.tsx`, `sheet.tsx`               | Diálogo "Executar", base do `Command`, sidebar no mobile |
+| `Sonner`                | `sonner.tsx`                            | Toasts (segue o tema da app)                             |
+| `Alert`                 | `alert.tsx`                             | Erros de carregamento e de formulário                    |
+| `Skeleton`, `Spinner`   | `skeleton.tsx`, `spinner.tsx`           | Carregamento                                             |
+| `Empty`                 | `empty.tsx`                             | Estados vazios                                           |
+| `Tooltip`               | `tooltip.tsx`                           | Motivo de "Executar" indisponível, sidebar recolhida     |
+| `Sidebar`, `Breadcrumb` | `sidebar.tsx`, `breadcrumb.tsx`         | Navegação                                                |
 
 Os componentes foram ajustados na instalação: textos em português, sem `transition-all`/`shadow-xs`, destrutivo com `text-destructive-foreground` e `SidebarInset` como `<div>`. A lista completa está em `.qa/003-web-agents-app/review.md`.
 
@@ -83,23 +83,36 @@ Componentes de domínio ficam em `apps/web/src/features/agents/components/`:
 | `archive-agent-dialog` | Confirmação de arquivamento                                         |
 | `agent-states`         | Skeletons, vazio e erro das telas de agente                         |
 | `field-message`        | Erro e dica de campo com `aria-live`                                |
+| `agent-tabs`           | Abas Configuração/Execuções/Versões como links (`aria-current`)     |
+| `run-agent-button`     | "Executar": abre o diálogo ou explica o motivo (`aria-disabled`)    |
+
+Componentes de execução ficam em `apps/web/src/features/runs/components/` (spec 002):
+
+| Componente         | Faz                                                                      |
+| ------------------ | ------------------------------------------------------------------------ |
+| `run-status-badge` | Status da execução no mapeamento abaixo; `running` com ponto pulsante    |
+| `run-origin`       | "Manual" ou "Agendado para {data no fuso do agente}" (ponto + texto)     |
+| `runs-table`       | Tabela de execuções (≥ 640px) e lista empilhada; linha é link para a Run |
+| `run-dialog`       | Diálogo "Executar {nome}": entrada opcional, contador, Ctrl/Cmd+Enter    |
+
+Na página da execução, a **saída** usa a mesma fonte serifada de leitura das instruções; a **entrada** fica em mono sobre `muted`. Custo em USD com até 4 casas (`formatCostUsd`), duração e tokens com `tabular-nums`. A mudança de status é anunciada por uma região `aria-live="polite"`.
 
 ### Desvios do previsto
 
 - **Formulário com `Field` em vez de `Form`**: o `Form` do shadcn foi substituído pelo `Field` na versão instalada. O formulário usa `react-hook-form` + `Controller` com `Field`/`FieldError`.
-- **Filtro de status com links em vez de `Tabs`**: cada filtro é uma URL navegável (voltar/avançar e compartilhar funcionam) e o `aria-current` marca o filtro ativo.
+- **Filtro de status e abas do detalhe com links em vez de `Tabs`**: cada filtro e cada aba é uma URL navegável (voltar/avançar e compartilhar funcionam) e o `aria-current` marca o item ativo.
 
 ## Status
 
 Use sempre o mesmo mapeamento de cor/variante de `Badge`:
 
-| Status de execução | Variante                               |
-| ------------------ | -------------------------------------- |
-| `queued`           | neutro (`secondary`)                   |
-| `running`          | informativo (azul) + indicador animado |
-| `succeeded`        | sucesso (`success`)                    |
-| `failed`           | erro (`destructive`)                   |
-| `cancelled`        | neutro (`outline`)                     |
+| Status de execução | Variante                                          |
+| ------------------ | ------------------------------------------------- |
+| `queued`           | neutro (`secondary`)                              |
+| `running`          | informativo (`info`, cobalto) + indicador animado |
+| `succeeded`        | sucesso (`success`)                               |
+| `failed`           | erro (`destructive`)                              |
+| `cancelled`        | neutro (`outline`)                                |
 
 Agente `active` → `success`; `archived` → `outline`. Modos de execução (`run-modes`) não usam `Badge`: ponto + texto em cobalto (manual) e âmbar (agendado).
 

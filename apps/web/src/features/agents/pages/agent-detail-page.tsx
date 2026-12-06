@@ -1,6 +1,6 @@
-import { ArchiveIcon, EllipsisIcon, PencilIcon, PlayIcon } from 'lucide-react';
+import { ArchiveIcon, EllipsisIcon, PencilIcon } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
-import { Link, useParams } from 'react-router';
+import { Link, Outlet, useOutletContext, useParams } from 'react-router';
 
 import { useBreadcrumbs } from '@/app/breadcrumbs';
 import { pageTitle } from '@/app/page-title';
@@ -13,11 +13,6 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipTrigger,
-} from '@/components/ui/tooltip';
 import { formatDateTime } from '@/lib/format';
 
 import {
@@ -27,15 +22,30 @@ import {
   isAgentNotFound,
 } from '../components/agent-states';
 import { AgentStatusBadge } from '../components/agent-status-badge';
+import { AgentTabs } from '../components/agent-tabs';
 import { ArchiveAgentDialog } from '../components/archive-agent-dialog';
 import { ModelName } from '../components/model-name';
+import { RunAgentButton } from '../components/run-agent-button';
 import { RunModeTag } from '../components/run-modes';
 import { SchedulePreview } from '../components/schedule-preview';
 import { useAgent } from '../hooks';
 import { isKnownModel } from '../models';
 import type { Agent } from '../types';
 
-export function AgentDetailPage() {
+/** O que as abas recebem do layout do detalhe. */
+export interface AgentOutletContext {
+  agent: Agent;
+}
+
+export function useAgentOutlet(): AgentOutletContext {
+  return useOutletContext<AgentOutletContext>();
+}
+
+/**
+ * Layout do detalhe (spec 002, RF22): carrega o agente, mostra o cabeçalho e
+ * as abas Configuração, Execuções e Versões, que são rotas filhas.
+ */
+export function AgentDetailLayout() {
   const { id = '' } = useParams();
   const query = useAgent(id);
   const agent = query.data;
@@ -80,9 +90,22 @@ export function AgentDetailPage() {
 
   return (
     <PageFrame>
-      <title>{pageTitle(query.data.name)}</title>
-      <AgentDetail agent={query.data} />
+      <AgentHeader agent={query.data} />
+      {query.data.status === 'archived' && <ArchivedNotice />}
+      <AgentTabs agentId={query.data.id} />
+      <Outlet context={{ agent: query.data } satisfies AgentOutletContext} />
     </PageFrame>
+  );
+}
+
+/** Aba Configuração: o conteúdo do detalhe da 003, mais a versão no trilho. */
+export function AgentConfigTab() {
+  const { agent } = useAgentOutlet();
+  return (
+    <>
+      <title>{pageTitle(agent.name)}</title>
+      <AgentConfig agent={agent} />
+    </>
   );
 }
 
@@ -94,7 +117,7 @@ function PageFrame({ children }: { children: ReactNode }) {
   );
 }
 
-function AgentDetail({ agent }: { agent: Agent }) {
+function AgentHeader({ agent }: { agent: Agent }) {
   const [archiveOpen, setArchiveOpen] = useState(false);
   const archived = agent.status === 'archived';
 
@@ -114,114 +137,38 @@ function AgentDetail({ agent }: { agent: Agent }) {
             </p>
           )}
         </div>
-        {!archived && (
-          <div className="flex shrink-0 items-center gap-2">
-            <Tooltip>
-              <TooltipTrigger asChild>
-                {/* `aria-disabled` (não `disabled`): o botão continua focável e mostra a dica. */}
-                <Button
-                  variant="outline"
-                  aria-disabled="true"
-                  aria-describedby="run-soon"
-                  className="cursor-not-allowed opacity-60"
-                  onClick={(event) => event.preventDefault()}
-                >
-                  <PlayIcon data-icon="inline-start" aria-hidden="true" />
-                  Executar
-                </Button>
-              </TooltipTrigger>
-              <TooltipContent>
-                A execução estará disponível em breve.
-              </TooltipContent>
-            </Tooltip>
-            <span id="run-soon" className="sr-only">
-              A execução estará disponível em breve.
-            </span>
-            <Button asChild>
-              <Link to={`/agents/${agent.id}/edit`}>
-                <PencilIcon data-icon="inline-start" aria-hidden="true" />
-                Editar
-              </Link>
-            </Button>
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <Button variant="ghost" size="icon" aria-label="Mais ações">
-                  <EllipsisIcon aria-hidden="true" />
-                </Button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end">
-                <DropdownMenuGroup>
-                  <DropdownMenuItem
-                    variant="destructive"
-                    onSelect={() => setArchiveOpen(true)}
-                  >
-                    <ArchiveIcon aria-hidden="true" />
-                    Arquivar agente
-                  </DropdownMenuItem>
-                </DropdownMenuGroup>
-              </DropdownMenuContent>
-            </DropdownMenu>
-          </div>
-        )}
+        <div className="flex shrink-0 items-center gap-2">
+          <RunAgentButton agent={agent} />
+          {!archived && (
+            <>
+              <Button asChild>
+                <Link to={`/agents/${agent.id}/edit`}>
+                  <PencilIcon data-icon="inline-start" aria-hidden="true" />
+                  Editar
+                </Link>
+              </Button>
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <Button variant="ghost" size="icon" aria-label="Mais ações">
+                    <EllipsisIcon aria-hidden="true" />
+                  </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end">
+                  <DropdownMenuGroup>
+                    <DropdownMenuItem
+                      variant="destructive"
+                      onSelect={() => setArchiveOpen(true)}
+                    >
+                      <ArchiveIcon aria-hidden="true" />
+                      Arquivar agente
+                    </DropdownMenuItem>
+                  </DropdownMenuGroup>
+                </DropdownMenuContent>
+              </DropdownMenu>
+            </>
+          )}
+        </div>
       </header>
-
-      {archived && <ArchivedNotice />}
-
-      <div className="grid items-start gap-8 lg:grid-cols-[minmax(0,68ch)_320px] lg:gap-12">
-        <section
-          aria-labelledby="instructions-heading"
-          className="order-2 min-w-0 lg:order-1"
-        >
-          <h2 id="instructions-heading" className="mb-4 text-xl font-semibold">
-            Instruções
-          </h2>
-          <div className="max-w-[68ch] font-serif text-[17px] leading-[1.65] whitespace-pre-wrap break-words text-foreground [overflow-wrap:anywhere]">
-            {agent.instructions}
-          </div>
-        </section>
-
-        <aside
-          aria-label="Configuração"
-          className="order-1 lg:order-2 lg:sticky lg:top-20"
-        >
-          <dl className="flex flex-col divide-y rounded-xl border bg-card">
-            <RailItem term="Modelo">
-              <ModelName model={agent.model} className="font-medium" />
-              {!isKnownModel(agent.model) && (
-                <p className="mt-1 text-xs text-destructive">
-                  Este modelo não está mais disponível. Escolha outro ao editar
-                  o agente.
-                </p>
-              )}
-            </RailItem>
-            <RailItem term="Execução manual">
-              {agent.triggers.endpoint.enabled ? (
-                <RunModeTag kind="manual" label="Permitida" />
-              ) : (
-                <span className="text-muted-foreground">Desligada</span>
-              )}
-            </RailItem>
-            <RailItem term="Agenda">
-              {agent.triggers.cron.enabled && agent.triggers.cron.expression ? (
-                <SchedulePreview
-                  expression={agent.triggers.cron.expression}
-                  timeZone={agent.triggers.cron.timezone}
-                  showExpression
-                />
-              ) : (
-                <span className="text-muted-foreground">Sem agenda</span>
-              )}
-            </RailItem>
-            <RailItem term="Datas">
-              <DateLine label="Criado" value={agent.createdAt} />
-              <DateLine label="Atualizado" value={agent.updatedAt} />
-              {agent.archivedAt && (
-                <DateLine label="Arquivado" value={agent.archivedAt} />
-              )}
-            </RailItem>
-          </dl>
-        </aside>
-      </div>
 
       <ArchiveAgentDialog
         agent={agent}
@@ -229,6 +176,74 @@ function AgentDetail({ agent }: { agent: Agent }) {
         onOpenChange={setArchiveOpen}
       />
     </>
+  );
+}
+
+function AgentConfig({ agent }: { agent: Agent }) {
+  return (
+    <div className="grid items-start gap-8 lg:grid-cols-[minmax(0,68ch)_320px] lg:gap-12">
+      <section
+        aria-labelledby="instructions-heading"
+        className="order-2 min-w-0 lg:order-1"
+      >
+        <h2 id="instructions-heading" className="mb-4 text-xl font-semibold">
+          Instruções
+        </h2>
+        <div className="max-w-[68ch] font-serif text-[17px] leading-[1.65] whitespace-pre-wrap break-words text-foreground [overflow-wrap:anywhere]">
+          {agent.instructions}
+        </div>
+      </section>
+
+      <aside
+        aria-label="Configuração"
+        className="order-1 lg:order-2 lg:sticky lg:top-20"
+      >
+        <dl className="flex flex-col divide-y rounded-xl border bg-card">
+          <RailItem term="Modelo">
+            <ModelName model={agent.model} className="font-medium" />
+            {!isKnownModel(agent.model) && (
+              <p className="mt-1 text-xs text-destructive">
+                Este modelo não está mais disponível. Escolha outro ao editar o
+                agente.
+              </p>
+            )}
+          </RailItem>
+          <RailItem term="Versão">
+            <Link
+              to={`/agents/${agent.id}/versions`}
+              className="font-medium text-primary underline-offset-4 hover:underline focus-visible:underline focus-visible:outline-none"
+            >
+              Versão {agent.currentVersion}
+            </Link>
+          </RailItem>
+          <RailItem term="Execução manual">
+            {agent.triggers.endpoint.enabled ? (
+              <RunModeTag kind="manual" label="Permitida" />
+            ) : (
+              <span className="text-muted-foreground">Desligada</span>
+            )}
+          </RailItem>
+          <RailItem term="Agenda">
+            {agent.triggers.cron.enabled && agent.triggers.cron.expression ? (
+              <SchedulePreview
+                expression={agent.triggers.cron.expression}
+                timeZone={agent.triggers.cron.timezone}
+                showExpression
+              />
+            ) : (
+              <span className="text-muted-foreground">Sem agenda</span>
+            )}
+          </RailItem>
+          <RailItem term="Datas">
+            <DateLine label="Criado" value={agent.createdAt} />
+            <DateLine label="Atualizado" value={agent.updatedAt} />
+            {agent.archivedAt && (
+              <DateLine label="Arquivado" value={agent.archivedAt} />
+            )}
+          </RailItem>
+        </dl>
+      </aside>
+    </div>
   );
 }
 

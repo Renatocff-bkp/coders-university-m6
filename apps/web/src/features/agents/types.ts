@@ -1,4 +1,4 @@
-// Contrato do agente (espelha os DTOs da API interna, spec 001). Sem Zod, para
+// Contrato do agente (espelha os DTOs da API interna, specs 001 e 002). Sem Zod, para
 // não levar a biblioteca ao bundle inicial: o schema do formulário fica em
 // `schemas.ts`, carregado só com o formulário.
 
@@ -12,6 +12,18 @@ export const NAME_MAX = 100;
 export const DESCRIPTION_MAX = 500;
 export const INSTRUCTIONS_MAX = 20_000;
 
+/** Por que o agente não pode ser executado manualmente agora (spec 002, RF4). */
+export const RUNNABLE_REASONS = [
+  'archived',
+  'endpoint_disabled',
+  'model_not_allowed',
+  'provider_key_missing',
+] as const;
+export type RunnableReason = (typeof RUNNABLE_REASONS)[number];
+
+export type AgentRunnable =
+  { manual: true; reason: null } | { manual: false; reason: RunnableReason };
+
 export interface Agent {
   id: string;
   name: string;
@@ -19,6 +31,9 @@ export interface Agent {
   status: AgentStatus;
   instructions: string;
   model: string;
+  /** Número da versão atual (instruções + modelo). */
+  currentVersion: number;
+  runnable: AgentRunnable;
   triggers: {
     endpoint: { enabled: boolean };
     cron: { enabled: boolean; expression: string | null; timezone: string };
@@ -30,6 +45,42 @@ export interface Agent {
 
 export interface AgentPage {
   items: Agent[];
+  total: number;
+  limit: number;
+  offset: number;
+}
+
+export interface AgentVersionSummary {
+  number: number;
+  model: string;
+  createdAt: string;
+  current: boolean;
+}
+
+export interface AgentVersion extends AgentVersionSummary {
+  instructions: string;
+}
+
+export interface AgentVersionPage {
+  items: AgentVersionSummary[];
+  total: number;
+  limit: number;
+  offset: number;
+}
+
+export interface AgentVersionSummary {
+  number: number;
+  model: string;
+  createdAt: string;
+  current: boolean;
+}
+
+export interface AgentVersion extends AgentVersionSummary {
+  instructions: string;
+}
+
+export interface AgentVersionPage {
+  items: AgentVersionSummary[];
   total: number;
   limit: number;
   offset: number;

@@ -60,6 +60,7 @@ Monorepo [Turborepo](https://turborepo.dev) + [Bun](https://bun.sh) workspaces c
 
 ```
 apps/api/src/
+├── load-env.ts                  # carrega o .env da raiz (primeiro import do main.ts)
 ├── main.ts                      # bootstrap, escuta em PORT (8080 no .env.example)
 ├── app.module.ts                # módulo raiz: Observe + Database + Mastra + interfaces HTTP
 ├── internal-docs.ts             # OpenAPI da API interna em /internal/docs (fora de produção)
@@ -68,21 +69,33 @@ apps/api/src/
 │   │   ├── database.module.ts   # módulo global: Pool pg + instância Drizzle (tokens DATABASE / DATABASE_POOL)
 │   │   └── schema.ts            # schema Drizzle (fonte das migrations)
 │   └── mastra/
-│       ├── mastra.module.ts     # instância Mastra do processo + AgentFactory + AgentRegistry
-│       ├── agent.factory.ts     # agente salvo → Agent da Mastra (sem executar)
-│       ├── agent.registry.ts    # registra/substitui/remove agentes na instância Mastra, sob demanda
-│       └── models.ts            # lista de modelos permitidos (provider/model)
+│       ├── mastra.module.ts     # instância Mastra do processo + AgentFactory + AgentRegistry + AgentRunner
+│       ├── agent.factory.ts     # versão salva → Agent da Mastra (sem executar)
+│       ├── agent.registry.ts    # registra versões na instância Mastra (chave = id da versão), sob demanda
+│       ├── agent-runner.ts      # contrato AgentRunner (token AGENT_RUNNER), AgentRunError, maskSecrets
+│       ├── mastra-agent-runner.ts # AgentRunner real: agent.generate + classificação de erros do provedor
+│       ├── provider-keys.ts     # diz se a chave de um provedor está configurada (sem expor o valor)
+│       └── models.ts            # modelos permitidos (provider/model) com preços por 1M tokens
 └── modules/                     # um módulo por contexto de domínio
-    ├── agents/                  # CRUD de agentes (existe)
+    ├── agents/                  # CRUD e versões de agentes
     │   ├── agents.module.ts     # domínio: AgentsService + AgentsRepository
-    │   ├── agents.service.ts    # casos de uso
-    │   ├── agents.repository.ts # Drizzle (transações, tradução de 23505)
-    │   ├── agent.rules.ts       # modelo, cron, timezone, mescla do PATCH
+    │   ├── agents.service.ts    # casos de uso; runnable; changes$ (RxJS) para o agendador
+    │   ├── agents.repository.ts # Drizzle (transações, versionamento com FOR UPDATE, 23505)
+    │   ├── agent.rules.ts       # modelo, cron, timezone, mescla do PATCH, nova versão, runnable
     │   ├── agent.errors.ts      # erros de domínio
     │   ├── agent.types.ts       # tipos de domínio
     │   └── interfaces/http/
     │       └── internal/        # API interna (apps/web): controller, DTOs Zod, presenter, filter, pipe
-    ├── runs/                    # (planejado) execução e histórico de execuções
+    ├── runs/                    # execução manual e por cron, histórico (spec 002)
+    │   ├── runs.module.ts       # domínio: service, repository, executor, scheduler, sweeper, config
+    │   ├── runs.service.ts      # criar manual (202), disparo de cron, listar, detalhar
+    │   ├── runs.repository.ts   # Drizzle; transições condicionais ao status; ON CONFLICT do cron
+    │   ├── run.executor.ts      # fila FIFO em memória, RUN_MAX_CONCURRENCY, timeout por AbortSignal
+    │   ├── run.scheduler.ts     # um CronJob (cron@4.4.2) por agente; sync de 60 s + changes$
+    │   ├── run-sweeper.ts       # encerra Runs órfãs (boot e a cada 60 s)
+    │   ├── run.rules.ts         # entradas padrão, prévias, mensagens seguras
+    │   ├── runs.config.ts       # RUN_TIMEOUT_MS / RUN_MAX_CONCURRENCY validadas no boot
+    │   └── interfaces/http/internal/ # POST/GET /agents/:id/runs, GET /runs/:id
     └── evaluations/             # (planejado) casos de teste e verificações
 ```
 
@@ -92,25 +105,30 @@ Princípios:
 - **`shared/`** guarda infraestrutura transversal (banco, config, integração com LLM). Módulos de domínio não importam uns dos outros por caminho interno; dependem do que o outro módulo exporta.
 - **Banco**: injete `DATABASE` (`NodePgDatabase<typeof schema>`) via `@Inject(DATABASE)`. O schema fica em `shared/database/schema.ts` (ou é dividido por módulo e reexportado ali).
 - **Domínio × interface**: o domínio de um módulo (service, repository, regras, tipos, erros) não importa nada de `interfaces/`, de DTOs Zod, de `@nestjs/swagger` nem de exceções HTTP. Cada interface (`interfaces/http/internal/` hoje; `interfaces/http/public/` no futuro) tem módulo, DTOs, presenter e filter próprios e depende só do service exportado. Erros de domínio viram HTTP no filter da interface. Um teste (`agents.architecture.spec.ts`) garante a regra.
-- **Mastra**: o Postgres é a fonte da verdade; a `AgentFactory` monta o `Agent` da Mastra a partir do registro salvo e o `AgentRegistry` o registra na instância `Mastra` do processo (`new Mastra({ logger: false })`, sem storage nem servidor próprios). O registro é um cache em memória preenchido sob demanda por `AgentsService.runtimeAgent(id)`: registra na primeira resolução, substitui (`removeAgent` + `addAgent`) quando o `updatedAt` salvo é mais novo e remove ao arquivar. Como cada instância da API compara com o banco a cada resolução, várias instâncias convergem sem sincronização entre si. Só `src/shared/mastra/` importa `@mastra/*` (garantido por `agents.architecture.spec.ts`).
-- **Execução de agentes** fica atrás de uma interface própria (ex.: `AgentRunner`) para que provedor de LLM e ferramentas possam ser trocados e simulados nos testes.
+- **Mastra**: o Postgres é a fonte da verdade; a `AgentFactory` monta o `Agent` da Mastra a partir de uma **versão** salva (instruções + modelo) e o `AgentRegistry` o registra na instância `Mastra` do processo (`new Mastra({ logger: false })`, sem storage nem servidor próprios), com o id da versão como chave. Como a versão é imutável, uma entrada nunca fica desatualizada e várias instâncias convergem sem sincronização; arquivar o agente remove todas as versões dele. Só `src/shared/mastra/` importa `@mastra/*` (garantido por `agents.architecture.spec.ts` e `runs.architecture.spec.ts`).
+- **Execução de agentes** fica atrás de `AgentRunner` (token `AGENT_RUNNER`): a implementação real é a `MastraAgentRunner`; os testes injetam uma falsa com `overrideProvider` e nunca chamam um provedor real. A execução é assíncrona e em processo: `POST /agents/:id/runs` grava a Run `queued` e responde `202`; o `RunExecutor` da mesma instância a executa (fila FIFO, `RUN_MAX_CONCURRENCY`, `RUN_TIMEOUT_MS`). Cada instância tem os seus `CronJob`s; o índice único `(agent_id, scheduled_for)` garante uma Run por horário. Runs de uma instância que caiu são encerradas pela varredura (`RunSweeper`).
+- **Leitura cruzada documentada**: `runs.repository` lê `agents.name` e `agent_versions` por join nas consultas (para não fazer uma query por Run) e nunca grava nas tabelas de agentes; o resto do módulo `runs` fala com agentes só pelo `AgentsService` (garantido por `runs.architecture.spec.ts`).
+- **Erros do provedor** viram mensagens seguras por categoria (autenticação, limite, indisponível, timeout, outros); o detalhe técnico vai só para o log, com `sk-…` mascarado. Entradas e saídas não são logadas.
 - **Segredos** (chaves de LLM e de ferramentas) vêm de variáveis de ambiente / armazenamento cifrado e nunca são devolvidos pela API.
 
 ### API HTTP
 
 - REST com JSON, recursos no plural: `/agents`, `/agents/:id/versions`, `/runs`, `/runs/:id`, `/evaluations`.
-- A **API interna** (consumida pela `apps/web`) não tem prefixo e é a única existente; nenhum endpoint é público. Existentes: `POST/GET /agents`, `GET/PATCH/DELETE /agents/:id` (`DELETE` arquiva).
-- Execuções longas expõem o andamento por **Server-Sent Events** (`GET /runs/:id/events`) ou retorno em streaming (o Nest aceita `ReadableStream`/async generator no handler).
+- A **API interna** (consumida pela `apps/web`) não tem prefixo e é a única existente; nenhum endpoint é público. Existentes: `POST/GET /agents`, `GET/PATCH/DELETE /agents/:id` (`DELETE` arquiva), `GET /agents/:id/versions[/:number]`, `POST/GET /agents/:id/runs` (`POST` responde `202`) e `GET /runs/:id`.
+- O andamento de uma execução é acompanhado por polling de `GET /runs/:id` (a web consulta a cada 2 s enquanto a Run está `queued`/`running`). Server-Sent Events ou streaming ficam para quando houver necessidade.
 - Erros seguem o formato padrão de exceção do Nest (`statusCode`, `message`, `error`). Os `400` de validação trazem também `issues: [{ path, message }]`, com o caminho do campo em notação de ponto (`""` quando não há campo).
 - Validação de entrada com Standard Schema (Zod, mensagens em pt-BR) via `InternalValidationPipe` (subclasse do `StandardSchemaValidationPipe` que produz `issues`).
 - Documentação OpenAPI via `@nestjs/swagger` em `GET /internal/docs` (JSON em `/internal/docs-json`), só dos controllers internos e desligada com `NODE_ENV=production`.
 
 ### Banco
 
-| Tabela          | Conteúdo                                                                                            |
-| --------------- | --------------------------------------------------------------------------------------------------- |
-| `agents`        | identidade e status (`agent_status`: `active`/`archived`); único parcial `lower(name)` entre ativos |
-| `agent_configs` | 1:1 com `agents`: instruções, modelo, `endpoint_enabled`, `cron_*`                                  |
+| Tabela           | Conteúdo                                                                                                                     |
+| ---------------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| `agents`         | identidade e status (`agent_status`: `active`/`archived`); único parcial `lower(name)` entre ativos                          |
+| `agent_configs`  | 1:1 com `agents`: `current_version_id`, `endpoint_enabled`, `cron_*`                                                         |
+| `agent_versions` | versões imutáveis (instruções + modelo); único `(agent_id, number)`                                                          |
+| `runs`           | execuções: status, origem, versão, entrada/saída, erro, tokens, `cost_usd`, datas; único parcial `(agent_id, scheduled_for)` |
+| `run_steps`      | passos de cada execução (`index`, tipo, texto, tokens)                                                                       |
 
 ## apps/web (React + Vite)
 
@@ -125,7 +143,7 @@ apps/web/
     ├── main.tsx             # bootstrap React + fontes
     ├── app/                 # router (data router), layout (sidebar, breadcrumb, tema), providers, erros
     ├── features/agents/
-    │   ├── pages/           # lista, detalhe, criar e editar (criar/editar via lazy)
+    │   ├── pages/           # lista, detalhe (layout com abas), criar, editar, versões (lazy)
     │   ├── components/      # agents-table, agent-form, schedule-preview, archive-agent-dialog, ...
     │   ├── api.ts           # chamadas HTTP do contexto
     │   ├── hooks.ts         # TanStack Query (chaves ['agents','list'|'detail', ...])
@@ -134,6 +152,7 @@ apps/web/
     │   ├── models.ts        # modelos permitidos com nomes amigáveis
     │   ├── form-values.ts   # formulário ↔ POST/PATCH (diff do PATCH, regras da agenda)
     │   └── search-params.ts # filtro e página na URL
+    ├── features/runs/       # tipos, api, hooks (polling), runs-table, run-dialog, run-page (spec 002)
     ├── components/ui/       # componentes shadcn/ui
     ├── hooks/               # useMediaQuery, useIsMobile, useCronTools
     ├── lib/                 # api-client (ApiError), format (Intl pt-BR), cron (sob demanda), time-zones
@@ -166,18 +185,20 @@ Só crie um pacote compartilhado quando o código for de fato usado pelas duas a
 
 ## Variáveis de ambiente
 
-Definidas em `.env` (copiar de `.env.example`). Nunca commite `.env`.
+Definidas em `.env` na raiz (copiar de `.env.example`). Nunca commite `.env`. A API carrega esse arquivo no boot (`src/load-env.ts`, com `process.loadEnvFile`); variáveis já presentes no ambiente têm precedência. Os testes não carregam o `.env`.
 
-| Variável             | App | Uso                                        |
-| -------------------- | --- | ------------------------------------------ |
-| `NODE_ENV`           | api | ambiente                                   |
-| `PORT`               | api | porta HTTP (8080)                          |
-| `DATABASE_URL`       | api | conexão Postgres                           |
-| `DATABASE_POOL_MAX`  | api | tamanho do pool                            |
-| `OBSERVE_APP_KEY`    | api | NestJS Observe (vazio = sem telemetria)    |
-| `OBSERVE_APP_SECRET` | api | NestJS Observe                             |
-| `ANTHROPIC_API_KEY`  | api | chave da Anthropic (modelos `anthropic/*`) |
-| `OPENAI_API_KEY`     | api | chave da OpenAI (modelos `openai/*`)       |
-| `VITE_API_URL`       | web | URL base da API (padrão `/api`)            |
+| Variável              | App | Uso                                        |
+| --------------------- | --- | ------------------------------------------ |
+| `NODE_ENV`            | api | ambiente                                   |
+| `PORT`                | api | porta HTTP (8080)                          |
+| `DATABASE_URL`        | api | conexão Postgres                           |
+| `DATABASE_POOL_MAX`   | api | tamanho do pool                            |
+| `OBSERVE_APP_KEY`     | api | NestJS Observe (vazio = sem telemetria)    |
+| `OBSERVE_APP_SECRET`  | api | NestJS Observe                             |
+| `ANTHROPIC_API_KEY`   | api | chave da Anthropic (modelos `anthropic/*`) |
+| `OPENAI_API_KEY`      | api | chave da OpenAI (modelos `openai/*`)       |
+| `RUN_TIMEOUT_MS`      | api | tempo máximo de uma execução (300000)      |
+| `RUN_MAX_CONCURRENCY` | api | execuções simultâneas por instância (4)    |
+| `VITE_API_URL`        | web | URL base da API (padrão `/api`)            |
 
-As chaves de LLM são lidas pela Mastra (model router) só na chamada ao modelo, ou seja, na execução (spec 002). O CRUD funciona sem elas.
+As chaves de LLM são lidas pela Mastra (model router) só na chamada ao modelo. A API sobe sem elas: o agente aparece com `runnable.reason = provider_key_missing`, o `POST` manual responde `422` e o disparo de cron grava a Run já `failed`.

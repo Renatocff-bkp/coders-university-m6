@@ -1,0 +1,272 @@
+import {
+  type BeforeApplicationShutdown,
+  Inject,
+  Injectable,
+  Logger,
+} from '@nestjs/common';
+
+import {
+  AGENT_RUNNER,
+  AgentRunError,
+  maskSecrets,
+  type AgentRunResult,
+  type AgentRunner,
+} from '../../shared/mastra/agent-runner.js';
+import { estimateCostUsd } from '../../shared/mastra/models.js';
+import { Clock } from './run.clock.js';
+import { INTERRUPTED_MESSAGE, runErrorMessage } from './run.rules.js';
+import type { RunExecution, RunOutcome } from './run.types.js';
+import { RUNS_CONFIG, type RunsConfig } from './runs.config.js';
+import { RunsRepository } from './runs.repository.js';
+
+/** Motivo do abort quando a instância está desligando (não é timeout). */
+const SHUTDOWN = Symbol('shutdown');
+
+/**
+ * Executa as Runs criadas por esta instância (RF11): fila FIFO em memória com
+ * no máximo `RUN_MAX_CONCURRENCY` execuções ao mesmo tempo, timeout por
+ * `AbortSignal` e gravação condicional do resultado. Runs de outras instâncias
+ * nunca entram aqui; se uma instância cai, a varredura (RF20) as encerra.
+ */
+@Injectable()
+export class RunExecutor implements BeforeApplicationShutdown {
+  private readonly logger = new Logger(RunExecutor.name);
+  private readonly queue: string[] = [];
+  private readonly inflight = new Map<string, AbortController>();
+  private readonly tasks = new Set<Promise<void>>();
+  private stopping = false;
+
+  constructor(
+    private readonly repository: RunsRepository,
+    @Inject(AGENT_RUNNER) private readonly runner: AgentRunner,
+    @Inject(RUNS_CONFIG) private readonly config: RunsConfig,
+    private readonly clock: Clock,
+  ) {}
+
+  enqueue(runId: string): void {
+    if (this.stopping) {
+      return;
+    }
+    this.queue.push(runId);
+    this.drain();
+  }
+
+  /** Execuções em andamento e na fila (para testes e diagnóstico). */
+  stats(): { running: number; queued: number } {
+    return { running: this.inflight.size, queued: this.queue.length };
+  }
+
+  /** Resolve quando a fila e as execuções em andamento terminam. */
+  async idle(): Promise<void> {
+    while (this.tasks.size > 0 || this.queue.length > 0) {
+      await Promise.allSettled(this.tasks);
+    }
+  }
+
+  /**
+   * Antes de fechar o pool do banco: aborta o que está rodando e marca como
+   * interrompido o que estava rodando ou na fila desta instância.
+   */
+  async beforeApplicationShutdown(): Promise<void> {
+    this.stopping = true;
+    const queued = this.queue.splice(0);
+    for (const controller of this.inflight.values()) {
+      controller.abort(SHUTDOWN);
+    }
+    await Promise.allSettled(this.tasks);
+    try {
+      await this.repository.failQueued(
+        queued,
+        INTERRUPTED_MESSAGE,
+        this.clock.now(),
+      );
+    } catch (error) {
+      this.logger.warn({
+        msg: 'run.shutdown_failed',
+        error: maskSecrets(String(error)),
+      });
+    }
+  }
+
+  private drain(): void {
+    while (
+      !this.stopping &&
+      this.inflight.size < this.config.maxConcurrency &&
+      this.queue.length > 0
+    ) {
+      const runId = this.queue.shift()!;
+      const controller = new AbortController();
+      this.inflight.set(runId, controller);
+      const task = this.execute(runId, controller)
+        .catch((error: unknown) => {
+          this.logger.error({
+            msg: 'run.executor_error',
+            runId,
+            error: maskSecrets(String(error)),
+          });
+        })
+        .finally(() => {
+          this.inflight.delete(runId);
+          this.tasks.delete(task);
+          this.drain();
+        });
+      this.tasks.add(task);
+    }
+  }
+
+  private async execute(
+    runId: string,
+    controller: AbortController,
+  ): Promise<void> {
+    const execution = await this.repository.start(runId, this.clock.now());
+    if (!execution) {
+      this.logger.warn({ msg: 'run.not_queued', runId });
+      return;
+    }
+    this.logTransition(execution, 'running');
+
+    const timer = setTimeout(
+      () => controller.abort(new Error('timeout')),
+      this.config.timeoutMs,
+    );
+    let outcome: RunOutcome;
+    try {
+      const result = await abortable(
+        this.runner.run({
+          agentId: execution.agentId,
+          agentName: execution.agentName,
+          version: execution.version,
+          input: execution.input,
+          signal: controller.signal,
+        }),
+        controller.signal,
+      );
+      outcome = this.success(execution, result);
+    } catch (error) {
+      outcome = this.failure(execution, error, controller.signal);
+    } finally {
+      clearTimeout(timer);
+    }
+
+    const saved = await this.repository.finish(runId, outcome);
+    if (!saved) {
+      this.logger.warn({ msg: 'run.finish_skipped', runId });
+      return;
+    }
+    this.logTransition(
+      execution,
+      outcome.error === null ? 'succeeded' : 'failed',
+      outcome,
+    );
+  }
+
+  private success(execution: RunExecution, result: AgentRunResult): RunOutcome {
+    return this.outcome(execution, result, null);
+  }
+
+  private failure(
+    execution: RunExecution,
+    error: unknown,
+    signal: AbortSignal,
+  ): RunOutcome {
+    const shutdown = signal.aborted && signal.reason === SHUTDOWN;
+    const category = signal.aborted
+      ? 'timeout'
+      : error instanceof AgentRunError
+        ? error.category
+        : 'unknown';
+    const message = shutdown
+      ? INTERRUPTED_MESSAGE
+      : runErrorMessage(category, this.config.timeoutMs);
+    this.logger.warn({
+      msg: 'run.provider_error',
+      runId: execution.runId,
+      agentId: execution.agentId,
+      category: shutdown ? 'shutdown' : category,
+      detail: maskSecrets(
+        error instanceof AgentRunError ? error.detail : String(error),
+      ),
+    });
+    const partial = error instanceof AgentRunError ? error.partial : undefined;
+    return this.outcome(execution, partial ?? {}, message);
+  }
+
+  private outcome(
+    execution: RunExecution,
+    result: Partial<AgentRunResult>,
+    error: string | null,
+  ): RunOutcome {
+    const finishedAt = this.clock.now();
+    const inputTokens = result.usage?.inputTokens ?? null;
+    const outputTokens = result.usage?.outputTokens ?? null;
+    return {
+      output: error === null ? (result.text ?? '') : null,
+      error,
+      finishReason: result.finishReason ?? null,
+      inputTokens,
+      outputTokens,
+      totalTokens:
+        result.usage?.totalTokens ??
+        (inputTokens !== null && outputTokens !== null
+          ? inputTokens + outputTokens
+          : null),
+      costUsd: estimateCostUsd(
+        execution.version.model,
+        inputTokens,
+        outputTokens,
+      ),
+      finishedAt,
+      durationMs: Math.max(
+        0,
+        finishedAt.getTime() - execution.startedAt.getTime(),
+      ),
+      steps: (result.steps ?? []).map((step) => ({
+        type: step.type,
+        text: step.text,
+        inputTokens: step.usage.inputTokens,
+        outputTokens: step.usage.outputTokens,
+        finishReason: step.finishReason,
+      })),
+    };
+  }
+
+  /** Log estruturado da transição, sem entrada nem saída (RNF4). */
+  private logTransition(
+    execution: RunExecution,
+    status: 'running' | 'succeeded' | 'failed',
+    outcome?: RunOutcome,
+  ): void {
+    this.logger.log({
+      msg: 'run.transition',
+      runId: execution.runId,
+      agentId: execution.agentId,
+      trigger: execution.trigger,
+      version: execution.version.number,
+      status,
+      durationMs: outcome?.durationMs,
+      inputTokens: outcome?.inputTokens,
+      outputTokens: outcome?.outputTokens,
+    });
+  }
+}
+
+/** Rejeita assim que o sinal abortar, mesmo que o runner ignore o sinal. */
+function abortable<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
+  if (signal.aborted) {
+    return Promise.reject(new Error('aborted'));
+  }
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => reject(new Error('aborted'));
+    signal.addEventListener('abort', onAbort, { once: true });
+    promise.then(
+      (value) => {
+        signal.removeEventListener('abort', onAbort);
+        resolve(value);
+      },
+      (error: unknown) => {
+        signal.removeEventListener('abort', onAbort);
+        reject(error instanceof Error ? error : new Error(String(error)));
+      },
+    );
+  });
+}

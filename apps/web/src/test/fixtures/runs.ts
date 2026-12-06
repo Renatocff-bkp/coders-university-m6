@@ -1,0 +1,144 @@
+// Fixtures de execuções e versões (contrato da spec 002). Compartilhadas pelos
+// testes de componente (MSW) e pelos E2E (Playwright `page.route`).
+import type { Agent, AgentVersion } from '../../features/agents/types';
+import type { Run, RunSummary } from '../../features/runs/types';
+import { BASE_DATE, fixtureId, scheduledAgent } from './agents';
+
+/** Preços (USD por 1M tokens) iguais aos da API, para o custo simulado. */
+const PRICING: Record<string, [number, number]> = {
+  'anthropic/claude-opus-5-5': [4, 20],
+  'anthropic/claude-sonnet-5-5': [2, 10],
+  'anthropic/claude-haiku-5-5': [0.1, 0.5],
+  'openai/gpt-5.6-sol': [5, 30],
+  'openai/gpt-5.6-terra': [2, 12],
+  'openai/gpt-5.6-luna': [0.2, 1.2],
+  'openai/gpt-5.5': [5, 30],
+  'openai/gpt-5.4-mini': [0.75, 4.5],
+};
+
+export function costOf(
+  model: string,
+  inputTokens: number,
+  outputTokens: number,
+): number | null {
+  const price = PRICING[model];
+  if (!price) return null;
+  const cost = (inputTokens * price[0] + outputTokens * price[1]) / 1_000_000;
+  return Math.round(cost * 1_000_000) / 1_000_000;
+}
+
+export const MOCK_OUTPUT =
+  'Resumo dos pull requests abertos:\n\n1. #42 — Ajusta o cálculo de frete. Risco baixo.\n2. #43 — Troca o cliente HTTP. Faltam testes de timeout.';
+
+export const AUTH_ERROR = 'O provedor recusou a chave configurada.';
+
+let sequence = 0;
+
+export function makeRun(agent: Agent, overrides: Partial<Run> = {}): Run {
+  sequence += 1;
+  const createdAt = overrides.createdAt ?? BASE_DATE;
+  const inputTokens = 1200;
+  const outputTokens = 350;
+  const base: Run = {
+    id: fixtureId(20_000 + sequence),
+    agentId: agent.id,
+    status: 'succeeded',
+    trigger: 'manual',
+    version: agent.currentVersion,
+    error: null,
+    inputTokens,
+    outputTokens,
+    totalTokens: inputTokens + outputTokens,
+    costUsd: costOf(agent.model, inputTokens, outputTokens),
+    durationMs: 4_820,
+    scheduledFor: null,
+    createdAt,
+    startedAt: createdAt,
+    finishedAt: createdAt,
+    input: 'Execute sua tarefa conforme as suas instruções.',
+    output: MOCK_OUTPUT,
+    finishReason: 'stop',
+    model: agent.model,
+    agent: { id: agent.id, name: agent.name },
+    steps: [
+      {
+        index: 0,
+        type: 'model',
+        text: MOCK_OUTPUT,
+        inputTokens,
+        outputTokens,
+        finishReason: 'stop',
+      },
+    ],
+  };
+  return { ...base, ...overrides };
+}
+
+export function toSummary(run: Run): RunSummary {
+  const {
+    input,
+    output,
+    finishReason: _finishReason,
+    totalTokens: _totalTokens,
+    model: _model,
+    agent: _agent,
+    steps: _steps,
+    ...rest
+  } = run;
+  return {
+    ...rest,
+    inputPreview: preview(input),
+    outputPreview: output === null ? null : preview(output),
+  };
+}
+
+function preview(text: string): string {
+  const flat = text.replace(/\s+/g, ' ').trim();
+  return flat.length > 160 ? `${flat.slice(0, 159)}…` : flat;
+}
+
+/** Histórico do "Resumidor de PRs": uma por cron, uma manual e uma falha. */
+export const scheduledAgentRuns: Run[] = [
+  makeRun(scheduledAgent, {
+    id: fixtureId(20_001),
+    trigger: 'cron',
+    scheduledFor: '2026-12-01T12:00:00.000Z',
+    createdAt: '2026-12-01T12:00:00.000Z',
+    input: 'Execução agendada de 01/12/2026 09:00 (America/Sao_Paulo).',
+  }),
+  makeRun(scheduledAgent, {
+    id: fixtureId(20_002),
+    status: 'failed',
+    error: AUTH_ERROR,
+    output: null,
+    finishReason: null,
+    inputTokens: null,
+    outputTokens: null,
+    totalTokens: null,
+    costUsd: null,
+    durationMs: 812,
+    steps: [],
+    version: 2,
+    createdAt: '2026-11-30T15:10:00.000Z',
+    input: 'Resuma só os PRs do time de pagamentos.',
+  }),
+].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+
+/** v1..vN de um agente; a última tem as instruções e o modelo atuais. */
+export function versionsOf(agent: Agent): AgentVersion[] {
+  return Array.from({ length: agent.currentVersion }, (_, index) => {
+    const number = index + 1;
+    const current = number === agent.currentVersion;
+    return {
+      number,
+      model: current ? agent.model : 'anthropic/claude-haiku-5-5',
+      instructions: current
+        ? agent.instructions
+        : `Instruções da versão ${number}: resuma os pull requests abertos em português.`,
+      createdAt: new Date(
+        Date.parse(BASE_DATE) - (agent.currentVersion - number) * 86_400_000,
+      ).toISOString(),
+      current,
+    };
+  });
+}

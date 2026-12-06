@@ -9,7 +9,9 @@ import {
   archiveAgent,
   createAgent,
   getAgent,
+  getAgentVersion,
   listAgents,
+  listAgentVersions,
   updateAgent,
 } from './api';
 import type {
@@ -26,6 +28,11 @@ export const agentKeys = {
   list: (params: { status: AgentStatusFilter; page: number }) =>
     [...agentKeys.lists(), params] as const,
   detail: (id: string) => [...agentKeys.all, 'detail', id] as const,
+  versions: (id: string) => [...agentKeys.all, 'versions', id] as const,
+  versionList: (id: string, params: { page: number }) =>
+    [...agentKeys.versions(id), 'list', params] as const,
+  version: (id: string, number: number) =>
+    [...agentKeys.versions(id), 'detail', number] as const,
 };
 
 export function useAgents({
@@ -70,7 +77,10 @@ export function useUpdateAgent(id: string) {
     mutationFn: (body: UpdateAgentRequest) => updateAgent(id, body),
     onSuccess: (agent) => {
       queryClient.setQueryData(agentKeys.detail(id), agent);
-      return queryClient.invalidateQueries({ queryKey: agentKeys.lists() });
+      return Promise.all([
+        queryClient.invalidateQueries({ queryKey: agentKeys.lists() }),
+        queryClient.invalidateQueries({ queryKey: agentKeys.versions(id) }),
+      ]);
     },
   });
 }
@@ -98,4 +108,26 @@ export function useFetchAgent() {
       queryFn: ({ signal }) => getAgent(id, signal),
       staleTime: 0,
     });
+}
+
+export function useAgentVersions(id: string, page: number) {
+  return useQuery({
+    queryKey: agentKeys.versionList(id, { page }),
+    queryFn: ({ signal }) =>
+      listAgentVersions(
+        id,
+        { limit: PAGE_SIZE, offset: pageToOffset(page) },
+        signal,
+      ),
+    placeholderData: keepPreviousData,
+  });
+}
+
+export function useAgentVersion(id: string, number: number) {
+  return useQuery({
+    queryKey: agentKeys.version(id, number),
+    queryFn: ({ signal }) => getAgentVersion(id, number, signal),
+    // Versões são imutáveis (spec 002, RF1).
+    staleTime: Infinity,
+  });
 }

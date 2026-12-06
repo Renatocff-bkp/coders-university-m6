@@ -193,7 +193,7 @@ test.describe('formulário', () => {
     await page.getByLabel('Nome').fill('Resumo diário');
     await page.getByLabel('Instruções').fill('Resuma o dia.');
     await page.getByRole('combobox', { name: 'Modelo' }).click();
-    await page.getByRole('option', { name: 'GPT-5.6' }).click();
+    await page.getByRole('option', { name: 'GPT-5.6 Luna' }).click();
     await page.getByRole('button', { name: 'Criar agente' }).click();
 
     await expect(page.getByText('Agente criado')).toBeVisible();

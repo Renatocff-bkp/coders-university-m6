@@ -1,4 +1,4 @@
-import { AGENT_STATUSES } from '../../../../agent.types.js';
+import { AGENT_STATUSES, RUNNABLE_REASONS } from '../../../../agent.types.js';
 import { z } from './zod.js';
 
 export const agentResponseSchema = z
@@ -9,6 +9,16 @@ export const agentResponseSchema = z
     status: z.enum(AGENT_STATUSES),
     instructions: z.string(),
     model: z.string(),
+    currentVersion: z.number().int().min(1),
+    runnable: z
+      .object({
+        manual: z.boolean(),
+        reason: z.enum(RUNNABLE_REASONS).nullable(),
+      })
+      .meta({
+        description:
+          'Se pode executar manualmente agora e, se não, o motivo (spec 002)',
+      }),
     triggers: z.object({
       endpoint: z.object({ enabled: z.boolean() }),
       cron: z.object({
@@ -32,6 +42,28 @@ export const agentPageResponseSchema = z
   })
   .meta({ id: 'AgentPage' });
 
+export const agentVersionSummarySchema = z
+  .object({
+    number: z.number().int().min(1),
+    model: z.string(),
+    createdAt: z.iso.datetime(),
+    current: z.boolean(),
+  })
+  .meta({ id: 'AgentVersionSummary' });
+
+export const agentVersionResponseSchema = agentVersionSummarySchema
+  .extend({ instructions: z.string() })
+  .meta({ id: 'AgentVersion' });
+
+export const agentVersionPageResponseSchema = z
+  .object({
+    items: z.array(agentVersionSummarySchema),
+    total: z.number().int(),
+    limit: z.number().int(),
+    offset: z.number().int(),
+  })
+  .meta({ id: 'AgentVersionPage' });
+
 export const errorResponseSchema = z
   .object({
     statusCode: z.number().int(),
@@ -45,3 +77,7 @@ export const errorResponseSchema = z
 
 export type AgentResponse = z.infer<typeof agentResponseSchema>;
 export type AgentPageResponse = z.infer<typeof agentPageResponseSchema>;
+export type AgentVersionResponse = z.infer<typeof agentVersionResponseSchema>;
+export type AgentVersionPageResponse = z.infer<
+  typeof agentVersionPageResponseSchema
+>;

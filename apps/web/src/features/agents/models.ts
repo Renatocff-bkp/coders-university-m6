@@ -26,7 +26,17 @@ export const MODELS = [
     label: 'Claude Haiku 5.5',
     provider: 'Anthropic',
   },
-  { id: 'openai/gpt-5.6', label: 'GPT-5.6', provider: 'OpenAI' },
+  { id: 'openai/gpt-5.6-sol', label: 'GPT-5.6 Sol', provider: 'OpenAI' },
+  {
+    id: 'openai/gpt-5.6-terra',
+    label: 'GPT-5.6 Terra',
+    provider: 'OpenAI',
+  },
+  {
+    id: 'openai/gpt-5.6-luna',
+    label: 'GPT-5.6 Luna',
+    provider: 'OpenAI',
+  },
   { id: 'openai/gpt-5.5', label: 'GPT-5.5', provider: 'OpenAI' },
   { id: 'openai/gpt-5.4-mini', label: 'GPT-5.4 mini', provider: 'OpenAI' },
 ] as const satisfies readonly ModelOption[];
