@@ -7,7 +7,10 @@ import request from 'supertest';
 import type { App } from 'supertest/types.js';
 
 import { AppModule } from '../src/app.module.js';
+import { Mastra } from '@mastra/core/mastra';
+
 import { AgentsRepository } from '../src/modules/agents/agents.repository.js';
+import { AgentsService } from '../src/modules/agents/agents.service.js';
 import {
   DATABASE,
   type Database,
@@ -353,5 +356,34 @@ describe('Agents (e2e)', () => {
     await http().get('/').expect(404);
     await http().post('/webhooks/agents/token').expect(404);
     await http().put(`/agents/${MISSING_ID}`).send({}).expect(404);
+  });
+
+  describe('registro na Mastra', () => {
+    it('registra o agente salvo, troca após edição e remove ao arquivar', async () => {
+      const service = app.get(AgentsService);
+      const mastra = app.get(Mastra);
+      const { body } = await create(minimalPayload).expect(201);
+      const id = body.id as string;
+
+      const first = await service.runtimeAgent(id);
+      expect(mastra.getAgentById(id)).toBe(first);
+      expect(await first.getInstructions()).toBe('Resuma.');
+      expect(await service.runtimeAgent(id)).toBe(first);
+
+      await http()
+        .patch(`/agents/${id}`)
+        .send({ instructions: 'Resuma em tópicos.', model: 'openai/gpt-5.6' })
+        .expect(200);
+      const edited = await service.runtimeAgent(id);
+      expect(edited).not.toBe(first);
+      expect(mastra.getAgentById(id)).toBe(edited);
+      expect(await edited.getInstructions()).toBe('Resuma em tópicos.');
+      const model = await edited.getModel();
+      expect(`${model.provider}/${model.modelId}`).toBe('openai/gpt-5.6');
+
+      await http().delete(`/agents/${id}`).expect(204);
+      expect(Object.keys(mastra.listAgents())).not.toContain(id);
+      await expect(service.runtimeAgent(id)).rejects.toThrow();
+    });
   });
 });

@@ -68,8 +68,9 @@ apps/api/src/
 │   │   ├── database.module.ts   # módulo global: Pool pg + instância Drizzle (tokens DATABASE / DATABASE_POOL)
 │   │   └── schema.ts            # schema Drizzle (fonte das migrations)
 │   └── mastra/
-│       ├── mastra.module.ts     # exporta a AgentFactory
+│       ├── mastra.module.ts     # instância Mastra do processo + AgentFactory + AgentRegistry
 │       ├── agent.factory.ts     # agente salvo → Agent da Mastra (sem executar)
+│       ├── agent.registry.ts    # registra/substitui/remove agentes na instância Mastra, sob demanda
 │       └── models.ts            # lista de modelos permitidos (provider/model)
 └── modules/                     # um módulo por contexto de domínio
     ├── agents/                  # CRUD de agentes (existe)
@@ -91,7 +92,7 @@ Princípios:
 - **`shared/`** guarda infraestrutura transversal (banco, config, integração com LLM). Módulos de domínio não importam uns dos outros por caminho interno; dependem do que o outro módulo exporta.
 - **Banco**: injete `DATABASE` (`NodePgDatabase<typeof schema>`) via `@Inject(DATABASE)`. O schema fica em `shared/database/schema.ts` (ou é dividido por módulo e reexportado ali).
 - **Domínio × interface**: o domínio de um módulo (service, repository, regras, tipos, erros) não importa nada de `interfaces/`, de DTOs Zod, de `@nestjs/swagger` nem de exceções HTTP. Cada interface (`interfaces/http/internal/` hoje; `interfaces/http/public/` no futuro) tem módulo, DTOs, presenter e filter próprios e depende só do service exportado. Erros de domínio viram HTTP no filter da interface. Um teste (`agents.architecture.spec.ts`) garante a regra.
-- **Mastra**: o Postgres é a fonte da verdade; a `AgentFactory` monta o `Agent` da Mastra a partir do registro salvo. Todo uso da Mastra fica atrás dela.
+- **Mastra**: o Postgres é a fonte da verdade; a `AgentFactory` monta o `Agent` da Mastra a partir do registro salvo e o `AgentRegistry` o registra na instância `Mastra` do processo (`new Mastra({ logger: false })`, sem storage nem servidor próprios). O registro é um cache em memória preenchido sob demanda por `AgentsService.runtimeAgent(id)`: registra na primeira resolução, substitui (`removeAgent` + `addAgent`) quando o `updatedAt` salvo é mais novo e remove ao arquivar. Como cada instância da API compara com o banco a cada resolução, várias instâncias convergem sem sincronização entre si. Só `src/shared/mastra/` importa `@mastra/*` (garantido por `agents.architecture.spec.ts`).
 - **Execução de agentes** fica atrás de uma interface própria (ex.: `AgentRunner`) para que provedor de LLM e ferramentas possam ser trocados e simulados nos testes.
 - **Segredos** (chaves de LLM e de ferramentas) vêm de variáveis de ambiente / armazenamento cifrado e nunca são devolvidos pela API.
 
