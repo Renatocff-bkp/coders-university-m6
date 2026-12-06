@@ -24,6 +24,13 @@ export function listAgentRuns(
   });
 }
 
+export function answerRun(id: string, answers: string[]): Promise<Run> {
+  return apiRequest<Run>(`/runs/${encodeURIComponent(id)}/answers`, {
+    method: 'POST',
+    body: { answers },
+  });
+}
+
 export function getRun(id: string, signal?: AbortSignal): Promise<Run> {
   return apiRequest<Run>(`/runs/${encodeURIComponent(id)}`, { signal });
 }

@@ -1,9 +1,15 @@
 import {
   AgentLoopError,
   type AgentLoopConfig,
+  type ClarifyingQuestion,
+  type LoopCheckpoint,
+  type LoopResume,
+  type CurrentState,
   type Decision,
+  type Goal,
   type LoopAction,
   type LoopIteration,
+  type LoopProgress,
   type LoopResult,
   type LoopStep,
   type LoopStopReason,
@@ -15,46 +21,93 @@ import {
   type ToolBox,
   type ToolOutcome,
 } from './agent-loop.types.js';
+import { LoopStateMachine } from './loop-state-machine.js';
 
 /** Texto de uma observação devolvido ao modelo. */
 export const OBSERVATION_LIMIT = 8_000;
 /** Texto de um passo gravado na Run. */
 export const STEP_TEXT_LIMIT = 4_000;
+/** Resumo de progresso guardado no estado. */
+export const PROGRESS_LIMIT = 2_000;
 
 export interface AgentLoopRun {
   task: string;
+  /** O que conta como terminado. Vazio: a própria tarefa é o objetivo. */
+  objective?: string | null;
   reasoner: Reasoner;
   tools: ToolBox;
   signal: AbortSignal;
+  /** Chamado a cada transição (para gravar o estado atual ao vivo). */
+  onProgress?: (progress: LoopProgress) => void;
+  /** Continua uma execução pausada com as respostas do usuário. */
+  resume?: LoopResume;
 }
 
 /**
- * Loop de agente feito por nós, fora da Mastra:
+ * Loop de agente feito por nós, fora da Mastra, guiado por uma máquina de
+ * estados (`LoopStateMachine`) e por um objetivo:
  *
- * 1. **Perceber** — monta o que o modelo precisa saber agora: a tarefa, as
- *    tools disponíveis, o histórico de ações e observações e quanto falta.
- * 2. **Raciocinar** — o `Reasoner` (uma chamada ao modelo) devolve um
- *    pensamento e a decisão: usar uma tool ou dar a resposta final.
- * 3. **Agir** — executa a tool escolhida pelo `ToolBox`.
- * 4. **Observar** — normaliza o resultado (ou o erro), detecta ação repetida e
- *    guarda no histórico.
- * 5. **Iterar** — decide se continua, se força a resposta (limite de voltas ou
- *    ação repetida) ou se termina.
+ * 1. **Perceber** (`perceiving`) — monta o que o modelo precisa saber agora:
+ *    tarefa, objetivo, estado atual, tools disponíveis e histórico.
+ * 2. **Raciocinar** (`reasoning`) — o `Reasoner` devolve um pensamento, a
+ *    avaliação do objetivo e a decisão: usar uma tool ou responder.
+ * 3. **Agir** (`acting`) — executa a tool escolhida pelo `ToolBox`.
+ * 4. **Observar** (`observing`) — normaliza o resultado (ou o erro), detecta
+ *    ação repetida e guarda no histórico.
+ * 5. **Iterar** — volta a perceber, forçando a resposta no limite de voltas
+ *    ou em ação repetida.
+ *
+ * Se faltar informação, o modelo pode **perguntar ao usuário** (`ask_user`):
+ * a execução pausa em `waiting_user` devolvendo as perguntas e um checkpoint,
+ * e depois continua (`resume`) com as respostas, de onde parou. Termina em `completed` (objetivo alcançado ou
+ *    bloqueado), `stopped` (precisava responder e não respondeu) ou `failed`.
  */
 export class AgentLoop {
   constructor(private readonly config: AgentLoopConfig) {}
 
   async run({
     task,
+    objective,
     reasoner,
     tools,
     signal,
+    onProgress,
+    resume,
   }: AgentLoopRun): Promise<LoopResult> {
-    const state = new LoopState();
+    const run = resume
+      ? RunState.fromCheckpoint(resume)
+      : new RunState({
+          objective: objective?.trim() || task,
+          status: 'pending',
+          progress: '',
+        });
+    const firstIteration = resume ? resume.checkpoint.iteration + 1 : 1;
+    const machine = new LoopStateMachine(
+      (transition) => {
+        try {
+          onProgress?.({
+            state: transition.to,
+            iteration: transition.iteration,
+            goal: { ...run.goal },
+            transition,
+          });
+        } catch {
+          // Quem acompanha não pode derrubar a execução.
+        }
+      },
+      resume
+        ? {
+            from: 'waiting_user',
+            firstIndex: resume.checkpoint.transitionCount,
+          }
+        : {},
+    );
+    const result = (answer: string, stopReason: LoopStopReason, n: number) =>
+      run.result(answer, stopReason, n, machine);
     let mustAnswer: MustAnswerReason | null = null;
 
     for (
-      let iteration = 1;
+      let iteration = firstIteration;
       iteration <= this.config.maxIterations;
       iteration++
     ) {
@@ -64,36 +117,118 @@ export class AgentLoop {
       try {
         // 1. Perceber
         throwIfAborted(signal);
+        if (resume && iteration === firstIteration) {
+          machine.transition(
+            'resumed',
+            iteration,
+            'Usuário respondeu: continuar com as respostas.',
+          );
+        } else {
+          machine.transition(
+            iteration === 1 ? 'start' : 'iterate',
+            iteration,
+            iteration === 1
+              ? 'Início: perceber a tarefa e o objetivo.'
+              : describeIterate(run, mustAnswer),
+          );
+        }
         const perception = this.perceive(
           task,
           iteration,
           tools,
-          state,
+          run,
+          machine,
           mustAnswer,
         );
-        state.step(iteration, 'perceive', describePerception(perception));
+        run.step(iteration, 'perceive', describePerception(perception));
+        machine.transition(
+          'perceived',
+          iteration,
+          perception.tools.length > 0
+            ? 'Percepção pronta: decidir o próximo passo.'
+            : 'Percepção pronta, sem ferramentas: precisa responder.',
+        );
 
         // 2. Raciocinar
         const reasoning = await reasoner.reason(perception, signal);
-        state.addUsage(reasoning.usage);
+        run.addUsage(reasoning.usage);
         const decision = reasoning.decision;
-        state.step(iteration, 'reason', describeDecision(decision), {
+        run.assess(decision);
+        run.step(iteration, 'reason', describeDecision(decision), {
           usage: reasoning.usage,
           finishReason: reasoning.finishReason,
         });
 
         if (decision.kind === 'final_answer') {
-          state.history.push({
+          run.history.push({
             index: iteration,
             thought: decision.thought,
             action: null,
             observation: null,
           });
-          return state.result(decision.answer, 'final_answer', iteration);
+          const blocked = decision.goal.status === 'blocked';
+          run.goal.status = blocked ? 'blocked' : 'achieved';
+          machine.transition(
+            'answered',
+            iteration,
+            blocked
+              ? 'Objetivo bloqueado: a resposta explica o motivo.'
+              : 'Objetivo alcançado: resposta final.',
+          );
+          return result(
+            decision.answer,
+            blocked ? 'goal_blocked' : 'goal_achieved',
+            iteration,
+          );
+        }
+        if (decision.kind === 'ask_user') {
+          if (perception.canAsk) {
+            // Pausa: devolve as perguntas e o que precisa para continuar.
+            run.questionRounds++;
+            run.history.push({
+              index: iteration,
+              thought: decision.thought,
+              action: null,
+              observation: null,
+              questions: decision.questions.map((item) => ({
+                question: item.question,
+                answer: null,
+              })),
+            });
+            machine.transition(
+              'asked',
+              iteration,
+              `Precisa de esclarecimento: ${decision.questions.length} ${decision.questions.length === 1 ? 'pergunta' : 'perguntas'} ao usuário.`,
+            );
+            return run.pauseResult(decision.questions, iteration, machine);
+          }
+          machine.transition(
+            'forced_stop',
+            iteration,
+            mustAnswer
+              ? `Precisava responder (${MUST_ANSWER_LABELS[mustAnswer]}), mas quis perguntar ao usuário.`
+              : 'Limite de rodadas de perguntas atingido, mas quis perguntar de novo.',
+          );
+          return result(
+            fallbackAnswer(
+              [
+                decision.thought,
+                ...decision.questions.map((q) => `- ${q.question}`),
+              ].join('\n'),
+              iteration,
+            ),
+            'max_iterations',
+            iteration,
+          );
         }
         if (mustAnswer) {
           // O modelo insistiu em agir quando precisava responder: encerra.
-          return state.result(
+          machine.transition(
+            'forced_stop',
+            iteration,
+            `Precisava responder (${MUST_ANSWER_LABELS[mustAnswer]}), mas escolheu ${decision.tool}.`,
+          );
+          return result(
             fallbackAnswer(decision.thought, iteration),
             'max_iterations',
             iteration,
@@ -106,7 +241,12 @@ export class AgentLoop {
           tool: decision.tool,
           input: decision.input,
         };
-        state.step(
+        machine.transition(
+          'tool_chosen',
+          iteration,
+          `Usar ${action.tool} para avançar no objetivo.`,
+        );
+        run.step(
           iteration,
           'act',
           clip(`${action.tool}(${stringify(action.input)})`),
@@ -119,17 +259,17 @@ export class AgentLoop {
           action,
           outcome,
           Date.now() - started,
-          state,
+          run,
         );
-        state.step(
+        machine.transition(
+          'acted',
           iteration,
-          'observe',
-          clip(describeObservation(observation)),
-          {
-            ok: observation.ok,
-          },
+          `${action.tool} ${observation.ok ? 'concluiu' : 'falhou'} em ${observation.durationMs} ms.`,
         );
-        state.history.push({
+        run.step(iteration, 'observe', clip(describeObservation(observation)), {
+          ok: observation.ok,
+        });
+        run.history.push({
           index: iteration,
           thought: decision.thought,
           action,
@@ -137,35 +277,48 @@ export class AgentLoop {
         });
 
         // 5. Iterar
-        if (state.repeatedActions >= this.config.maxRepeatedActions) {
+        if (run.repeatedActions >= this.config.maxRepeatedActions) {
           mustAnswer = 'repeated_action';
         }
       } catch (error) {
+        if (machine.can('error')) {
+          machine.transition(
+            'error',
+            iteration,
+            signal.aborted
+              ? 'Execução interrompida (timeout ou desligamento).'
+              : 'Falha ao falar com o modelo ou ao executar a volta.',
+          );
+        }
         throw new AgentLoopError(
           error,
-          state.result('', 'max_iterations', iteration),
+          result('', 'max_iterations', iteration),
         );
       }
     }
 
     // Só chega aqui com maxIterations < 1.
-    return state.result('', 'max_iterations', 0);
+    return result('', 'max_iterations', 0);
   }
 
   private perceive(
     task: string,
     iteration: number,
     tools: ToolBox,
-    state: LoopState,
+    run: RunState,
+    machine: LoopStateMachine,
     mustAnswer: MustAnswerReason | null,
   ): Perception {
     return {
       task,
+      objective: run.goal.objective,
+      current: run.current(machine),
       iteration,
       maxIterations: this.config.maxIterations,
       tools: mustAnswer ? [] : tools.specs(),
-      history: [...state.history],
+      history: [...run.history],
       mustAnswer,
+      canAsk: !mustAnswer && run.questionRounds < this.config.maxQuestionRounds,
     };
   }
 
@@ -173,12 +326,14 @@ export class AgentLoop {
     action: LoopAction,
     outcome: ToolOutcome,
     durationMs: number,
-    state: LoopState,
+    run: RunState,
   ): Observation {
     const key = `${action.tool}:${stringify(action.input)}`;
-    const repeated = state.lastActionKey === key;
-    state.repeatedActions = repeated ? state.repeatedActions + 1 : 1;
-    state.lastActionKey = key;
+    const repeated = run.lastActionKey === key;
+    run.repeatedActions = repeated ? run.repeatedActions + 1 : 1;
+    run.lastActionKey = key;
+    run.toolCalls++;
+    if (!outcome.ok) run.failedToolCalls++;
     const content = outcome.ok
       ? stringify(outcome.output)
       : outcome.output === undefined
@@ -194,17 +349,92 @@ export class AgentLoop {
   }
 }
 
-/** Estado mutável de uma execução do loop. */
-class LoopState {
+const MUST_ANSWER_LABELS: Record<MustAnswerReason, string> = {
+  iteration_limit: 'última volta',
+  repeated_action: 'ação repetida',
+};
+
+/** Dados de uma execução do loop: objetivo, histórico, passos e contadores. */
+class RunState {
   readonly history: LoopIteration[] = [];
   readonly steps: LoopStep[] = [];
   repeatedActions = 0;
   lastActionKey: string | null = null;
+  toolCalls = 0;
+  failedToolCalls = 0;
+  questionRounds = 0;
   private usage: LoopUsage = {
     inputTokens: null,
     outputTokens: null,
     totalTokens: null,
   };
+
+  constructor(readonly goal: Goal) {}
+
+  /** Restaura uma execução pausada e grava as respostas na volta da pergunta. */
+  static fromCheckpoint({ checkpoint, answers }: LoopResume): RunState {
+    const run = new RunState({ ...checkpoint.goal });
+    run.history.push(
+      ...checkpoint.history.map((item) => ({
+        ...item,
+        questions: item.questions?.map((question) => ({ ...question })),
+      })),
+    );
+    const asked = run.history.at(-1)?.questions ?? [];
+    asked.forEach((question, index) => {
+      question.answer = answers[index]?.trim() || '(sem resposta)';
+    });
+    run.repeatedActions = checkpoint.repeatedActions;
+    run.lastActionKey = checkpoint.lastActionKey;
+    run.toolCalls = checkpoint.toolCalls;
+    run.failedToolCalls = checkpoint.failedToolCalls;
+    run.questionRounds = checkpoint.questionRounds;
+    run.usage = { ...checkpoint.usage };
+    return run;
+  }
+
+  pauseResult(
+    questions: ClarifyingQuestion[],
+    iteration: number,
+    machine: LoopStateMachine,
+  ): LoopResult {
+    const checkpoint: LoopCheckpoint = {
+      version: 1,
+      iteration,
+      history: structuredClone(this.history),
+      goal: { ...this.goal },
+      usage: { ...this.usage },
+      repeatedActions: this.repeatedActions,
+      lastActionKey: this.lastActionKey,
+      toolCalls: this.toolCalls,
+      failedToolCalls: this.failedToolCalls,
+      questionRounds: this.questionRounds,
+      transitionCount: machine.count,
+    };
+    return {
+      ...this.result('', 'needs_input', iteration, machine),
+      pause: { questions, checkpoint },
+    };
+  }
+
+  current(machine: LoopStateMachine): CurrentState {
+    return {
+      state: machine.state,
+      goalStatus: this.goal.status,
+      progress: this.goal.progress,
+      toolCalls: this.toolCalls,
+      failedToolCalls: this.failedToolCalls,
+    };
+  }
+
+  /** Atualiza o objetivo com a avaliação do modelo. */
+  assess(decision: Decision): void {
+    this.goal.status = decision.goal.status;
+    const progress = decision.goal.progress.trim();
+    if (progress) {
+      this.goal.progress = limit(progress, PROGRESS_LIMIT);
+    }
+  }
 
   step(
     iteration: number,
@@ -234,6 +464,7 @@ class LoopState {
     answer: string,
     stopReason: LoopStopReason,
     iterations: number,
+    machine: LoopStateMachine,
   ): LoopResult {
     return {
       answer,
@@ -241,9 +472,36 @@ class LoopState {
       iterations,
       usage: { ...this.usage },
       steps: [...this.steps],
+      finalState: machine.state,
+      goal: { ...this.goal },
+      transitions: machine.transitions,
+      pause: null,
     };
   }
 }
+
+function describeIterate(
+  run: RunState,
+  mustAnswer: MustAnswerReason | null,
+): string {
+  const last = run.history.at(-1)?.observation;
+  const parts = [
+    last
+      ? `Nova volta depois de observar ${last.tool} (${last.ok ? 'ok' : 'erro'})`
+      : 'Nova volta',
+    `objetivo ${GOAL_STATUS_LABELS[run.goal.status]}`,
+  ];
+  if (mustAnswer)
+    parts.push(`precisa responder (${MUST_ANSWER_LABELS[mustAnswer]})`);
+  return `${parts.join('; ')}.`;
+}
+
+const GOAL_STATUS_LABELS: Record<Goal['status'], string> = {
+  pending: 'pendente',
+  in_progress: 'em andamento',
+  achieved: 'alcançado',
+  blocked: 'bloqueado',
+};
 
 async function safeExecute(
   tools: ToolBox,
@@ -272,6 +530,7 @@ function throwIfAborted(signal: AbortSignal): void {
 export function describePerception(perception: Perception): string {
   const parts = [
     `Iteração ${perception.iteration} de ${perception.maxIterations}`,
+    `objetivo ${GOAL_STATUS_LABELS[perception.current.goalStatus]}`,
     `${perception.history.length} ${perception.history.length === 1 ? 'observação' : 'observações'} no histórico`,
     perception.tools.length > 0
       ? `ferramentas: ${perception.tools.map((tool) => tool.id).join(', ')}`
@@ -290,8 +549,18 @@ function describeDecision(decision: Decision): string {
   const next =
     decision.kind === 'final_answer'
       ? 'Decisão: responder.'
-      : `Decisão: usar ${decision.tool}.`;
-  return clip(thought ? `${thought}\n\n${next}` : next);
+      : decision.kind === 'ask_user'
+        ? [
+            'Decisão: perguntar ao usuário.',
+            ...decision.questions.map(
+              (q) =>
+                `- ${q.question}${q.options.length > 0 ? ` (${q.options.join(' | ')})` : ''}`,
+            ),
+          ].join('\n')
+        : `Decisão: usar ${decision.tool}.`;
+  const progress = decision.goal.progress.trim();
+  const goal = `Objetivo ${GOAL_STATUS_LABELS[decision.goal.status]}${progress ? `: ${progress}` : '.'}`;
+  return clip([thought, goal, next].filter(Boolean).join('\n\n'));
 }
 
 function describeObservation(observation: Observation): string {

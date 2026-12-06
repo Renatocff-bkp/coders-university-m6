@@ -9,6 +9,9 @@ async function bootstrap() {
   const app = await NestFactory.create(AppModule, {
     instrument: ObserveInstrument,
   });
+  // SIGTERM/SIGINT disparam os hooks de desligamento: o executor marca como
+  // interrompidas as Runs desta instância em vez de deixá-las órfãs.
+  app.enableShutdownHooks();
   setupInternalDocs(app);
   await app.listen(process.env.PORT ?? 8080);
 }

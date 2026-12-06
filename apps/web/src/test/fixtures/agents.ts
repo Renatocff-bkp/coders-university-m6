@@ -33,6 +33,9 @@ export function makeAgent(overrides: Partial<Agent> = {}): Agent {
     description: 'Agente de teste.',
     status: 'active',
     instructions: 'Você é um assistente de testes.',
+    objective: '',
+    temperature: null,
+    executionMode: 'loop',
     model: 'anthropic/claude-sonnet-5-5',
     triggers: {
       endpoint: { enabled: true },

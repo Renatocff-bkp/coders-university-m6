@@ -3,6 +3,13 @@
 // agente (src/shared/agent-loop) e é a única que fala com a Mastra, e os testes
 // injetam uma falsa (RNF2).
 
+import type {
+  ClarifyingQuestion,
+  GoalStatus,
+  LoopState,
+  LoopTransition,
+} from '../agent-loop/index.js';
+
 export const AGENT_RUNNER = Symbol('AGENT_RUNNER');
 
 export interface AgentRunVersion {
@@ -12,6 +19,15 @@ export interface AgentRunVersion {
   model: string;
   /** Ids das tools habilitadas na versão. */
   tools?: readonly string[];
+  /** O que conta como terminado; vazio: a entrada da Run é o objetivo. */
+  objective?: string | null;
+  /** Temperatura do modelo; nula ou ausente: padrão do provedor. */
+  temperature?: number | null;
+  /**
+   * `loop` (padrão): nosso loop, com tools e perguntas. `single_shot`: uma
+   * chamada ao modelo com as instruções e a entrada, sem tools.
+   */
+  executionMode?: 'loop' | 'single_shot';
 }
 
 export interface AgentRunRequest {
@@ -21,6 +37,13 @@ export interface AgentRunRequest {
   input: string;
   /** Abortado no timeout ou no desligamento da API. */
   signal: AbortSignal;
+  /** Avisado a cada transição do loop (estado atual ao vivo). */
+  onProgress?: (progress: AgentRunProgress) => void;
+  /**
+   * Continuação de uma Run pausada: o checkpoint salvo (JSON opaco para quem
+   * guarda) e as respostas do usuário, na ordem das perguntas.
+   */
+  resume?: { checkpoint: unknown; answers: string[] };
 }
 
 export interface TokenUsage {
@@ -45,6 +68,23 @@ export interface AgentRunResult {
   finishReason: string | null;
   usage: TokenUsage;
   steps: AgentRunStep[];
+  /** Estado final, objetivo e transições do loop. */
+  loop?: AgentRunLoop;
+  /** O agente pausou para perguntar: as perguntas e o checkpoint para retomar. */
+  pause?: { questions: ClarifyingQuestion[]; checkpoint: unknown };
+}
+
+/** Estado atual do loop durante a execução. */
+export interface AgentRunProgress {
+  state: LoopState;
+  iteration: number;
+  objective: string;
+  goalStatus: GoalStatus;
+  progress: string;
+}
+
+export interface AgentRunLoop extends Omit<AgentRunProgress, 'iteration'> {
+  transitions: LoopTransition[];
 }
 
 export interface AgentRunner {

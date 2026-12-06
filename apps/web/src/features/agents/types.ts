@@ -10,7 +10,23 @@ export type AgentStatusFilter = (typeof AGENT_STATUS_FILTERS)[number];
 
 export const NAME_MAX = 100;
 export const DESCRIPTION_MAX = 500;
+/** Objetivo do loop do agente. */
+export const OBJECTIVE_MAX = 2_000;
 export const INSTRUCTIONS_MAX = 20_000;
+export const TEMPERATURE_MIN = 0;
+export const TEMPERATURE_MAX = 2;
+
+/**
+ * Como a versão executa: `loop` (Perceber → Raciocinar → Agir → Observar, com
+ * ferramentas e perguntas) ou `single_shot` (uma chamada ao modelo).
+ */
+export const EXECUTION_MODES = ['loop', 'single_shot'] as const;
+export type ExecutionMode = (typeof EXECUTION_MODES)[number];
+
+export const EXECUTION_MODE_LABELS: Record<ExecutionMode, string> = {
+  loop: 'Loop',
+  single_shot: 'Single shot',
+};
 
 /** Por que o agente não pode ser executado manualmente agora (spec 002, RF4). */
 export const RUNNABLE_REASONS = [
@@ -35,6 +51,11 @@ export interface Agent {
   currentVersion: number;
   /** Ids das tools habilitadas na versão atual. */
   tools: string[];
+  /** Objetivo do loop (`''` = a entrada da Run é o objetivo). */
+  objective: string;
+  /** Temperatura do modelo (0 a 2); nula = padrão do provedor. */
+  temperature: number | null;
+  executionMode: ExecutionMode;
   runnable: AgentRunnable;
   triggers: {
     endpoint: { enabled: boolean };
@@ -62,12 +83,15 @@ export interface AgentVersionSummary {
   number: number;
   model: string;
   tools: string[];
+  temperature: number | null;
+  executionMode: ExecutionMode;
   createdAt: string;
   current: boolean;
 }
 
 export interface AgentVersion extends AgentVersionSummary {
   instructions: string;
+  objective: string;
 }
 
 export interface AgentVersionPage {
@@ -101,6 +125,10 @@ export interface CreateAgentRequest {
   instructions: string;
   model: string;
   tools?: string[];
+  objective?: string;
+  /** Nula volta ao padrão do provedor. */
+  temperature?: number | null;
+  executionMode?: ExecutionMode;
   triggers?: {
     endpoint?: { enabled?: boolean };
     cron?: { enabled?: boolean; expression?: string; timezone?: string };
@@ -115,6 +143,9 @@ export const FORM_FIELD_PATHS = [
   'name',
   'description',
   'instructions',
+  'objective',
+  'temperature',
+  'executionMode',
   'model',
   'triggers.cron.expression',
   'triggers.cron.timezone',
@@ -131,6 +162,10 @@ export interface AgentFormValues {
   name: string;
   description: string;
   instructions: string;
+  objective: string;
+  /** Texto do campo; `''` = padrão do provedor. */
+  temperature: string;
+  executionMode: ExecutionMode;
   /** `''` quando nenhum modelo disponível está escolhido. */
   model: string;
   endpointEnabled: boolean;
@@ -150,9 +185,26 @@ export const API_PATH_TO_FIELD: Record<FormFieldPath, AgentFormField> = {
   name: 'name',
   description: 'description',
   instructions: 'instructions',
+  objective: 'objective',
+  temperature: 'temperature',
+  executionMode: 'executionMode',
   model: 'model',
   'triggers.cron.expression': 'cronExpression',
   'triggers.cron.timezone': 'cronTimezone',
   tools: 'tools',
   'triggers.agent.targetAgentId': 'agentTriggerTargetId',
 };
+
+/** Temperatura digitada (vírgula ou ponto) → número com 2 casas; inválida vira null. */
+export function parseTemperature(value: string): number | null {
+  const text = value.trim().replace(',', '.');
+  if (!/^\d+(\.\d+)?$/.test(text)) return null;
+  return Math.round(Number(text) * 100) / 100;
+}
+
+/** Temperatura para exibir: `0,7` ou o padrão do provedor. */
+export function formatTemperature(value: number | null): string {
+  return value === null
+    ? 'Padrão do provedor'
+    : value.toLocaleString('pt-BR', { maximumFractionDigits: 2 });
+}

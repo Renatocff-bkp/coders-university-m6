@@ -1,6 +1,6 @@
 // E2E das execuções (spec 002, CA6–CA20). Usam um AgentRunner falso: nenhum
 // provedor real é chamado (RNF2). Precisam do Postgres do projeto no ar:
-// `bun run infra:up` e `bun run db:migrate`.
+// `bun run infra:up`. Rodam no banco `<nome>_test` (test/global-setup.e2e.ts).
 import { Logger, type INestApplication } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import { sql } from 'drizzle-orm';
@@ -326,6 +326,27 @@ describe('Runs (e2e)', () => {
       expect(signal?.aborted).toBe(true);
     });
 
+    it('timeout no meio do loop encerra o estado atual em failed', async () => {
+      config.timeoutMs = 100;
+      runner.run.mockImplementation((req) => {
+        req.onProgress?.({
+          state: 'reasoning',
+          iteration: 1,
+          objective: 'x',
+          goalStatus: 'pending',
+          progress: '',
+        });
+        return new Promise(() => {});
+      });
+      const agent = await createAgent();
+      const { body } = await startRun(agent.id).expect(202);
+      await executor.idle();
+
+      const run = await getRun(body.id);
+      expect(run.status).toBe('failed');
+      expect(run.loop).toMatchObject({ state: 'failed', objective: 'x' });
+    });
+
     it('CA12: respeita RUN_MAX_CONCURRENCY', async () => {
       config.maxConcurrency = 2;
       let running = 0;
@@ -509,7 +530,8 @@ describe('Runs (e2e)', () => {
       const oldest = page2.body.items[1];
       expect(oldest.id).toBe(first.id);
       expect(oldest.inputPreview.length).toBeLessThanOrEqual(160);
-      expect(oldest.inputPreview).not.toContain('\n');
+      // Quebras mantidas para a tela entender o markdown; espaços compactados.
+      expect(oldest.inputPreview.startsWith('linha\nlinha\n')).toBe(true);
       expect(oldest.outputPreview).toBe('ok');
 
       const run = await getRun(first.id);
@@ -533,13 +555,17 @@ describe('Runs (e2e)', () => {
       )
     ).rows;
     const orphan = await db.execute<{ id: string }>(sql`
-      insert into runs (agent_id, agent_version_id, trigger, status, input, started_at, created_at)
+      insert into runs (agent_id, agent_version_id, trigger, status, input, started_at, created_at, queued_at)
       values
-        (${agent.id}, ${versionId}, 'manual', 'running', 'x', now() - interval '10 minutes', now() - interval '10 minutes'),
-        (${agent.id}, ${versionId}, 'manual', 'queued', 'x', null, now() - interval '20 minutes'),
-        (${agent.id}, ${versionId}, 'manual', 'running', 'x', now() - interval '1 minute', now() - interval '1 minute')
+        (${agent.id}, ${versionId}, 'manual', 'running', 'x', now() - interval '10 minutes', now() - interval '10 minutes', now() - interval '10 minutes'),
+        (${agent.id}, ${versionId}, 'manual', 'queued', 'x', null, now() - interval '20 minutes', now() - interval '20 minutes'),
+        (${agent.id}, ${versionId}, 'manual', 'running', 'x', now() - interval '1 minute', now() - interval '1 minute', now() - interval '1 minute')
       returning id`);
     const [oldRunning, oldQueued, recent] = orphan.rows.map((r) => r.id);
+
+    await db.execute(
+      sql`update runs set loop_state = 'reasoning', objective = 'x', goal_status = 'pending', goal_progress = '' where id = ${oldRunning}`,
+    );
 
     const swept = await sweeper.sweep();
 
@@ -552,8 +578,72 @@ describe('Runs (e2e)', () => {
       });
     }
     expect((await getRun(recent)).status).toBe('running');
+    // Órfã que estava no meio do loop não fica presa num estado intermediário;
+    // Runs sem loop seguem sem estado.
+    expect((await getRun(oldQueued)).loop).toBeNull();
+    expect((await getRun(oldRunning)).loop).toMatchObject({ state: 'failed' });
     expect((await getRun(done.id)).status).toBe('succeeded');
     await db.execute(sql`delete from runs where id = ${recent}`);
+  });
+
+  it('sem pulso há mais de 45 s, a Run é órfã mesmo dentro do prazo', async () => {
+    const agent = await createAgent();
+    const [{ id: versionId }] = (
+      await db.execute<{ id: string }>(
+        sql`select id from agent_versions where agent_id = ${agent.id}`,
+      )
+    ).rows;
+    // Todas começaram há 1 minuto (bem dentro do timeout de 5 min).
+    const inserted = await db.execute<{ id: string }>(sql`
+      insert into runs (agent_id, agent_version_id, trigger, status, input, started_at, queued_at, heartbeat_at)
+      values
+        (${agent.id}, ${versionId}, 'manual', 'running', 'x', now() - interval '1 minute', now() - interval '1 minute', now() - interval '50 seconds'),
+        (${agent.id}, ${versionId}, 'manual', 'queued', 'x', null, now() - interval '1 minute', now() - interval '50 seconds'),
+        (${agent.id}, ${versionId}, 'manual', 'running', 'x', now() - interval '1 minute', now() - interval '1 minute', now() - interval '5 seconds'),
+        (${agent.id}, ${versionId}, 'manual', 'waiting_input', 'x', now() - interval '1 minute', now() - interval '1 minute', now() - interval '50 seconds')
+      returning id`);
+    const [deadRunning, deadQueued, alive, waiting] = inserted.rows.map(
+      (r) => r.id,
+    );
+
+    const swept = await sweeper.sweep();
+
+    expect(swept.sort()).toEqual([deadRunning, deadQueued].sort());
+    expect((await getRun(deadRunning)).status).toBe('failed');
+    expect((await getRun(alive)).status).toBe('running');
+    expect((await getRun(waiting)).status).toBe('waiting_input');
+    await db.execute(sql`delete from runs where id in (${alive}, ${waiting})`);
+  });
+
+  it('a Run nasce com pulso e o executor o renova enquanto ela roda', async () => {
+    const gate = deferred<AgentRunResult>();
+    const seen = deferred<void>();
+    runner.run.mockImplementationOnce(() => {
+      seen.resolve();
+      return gate.promise;
+    });
+    const agent = await createAgent();
+    const { body } = await startRun(agent.id).expect(202);
+    const heartbeatOf = async () =>
+      (
+        await db.execute<{ heartbeat_at: Date | null }>(
+          sql`select heartbeat_at from runs where id = ${body.id}`,
+        )
+      ).rows[0].heartbeat_at;
+
+    await seen.promise;
+    expect(await heartbeatOf()).not.toBeNull();
+    await db.execute(
+      sql`update runs set heartbeat_at = now() - interval '1 hour' where id = ${body.id}`,
+    );
+    await executor.heartbeat();
+    const renewed = await heartbeatOf();
+    expect(Date.now() - new Date(renewed!).getTime()).toBeLessThan(10_000);
+    expect(await sweeper.sweep()).toEqual([]);
+
+    gate.resolve(okResult);
+    await executor.idle();
+    expect((await getRun(body.id)).status).toBe('succeeded');
   });
 
   it('CA20: runnable traz o motivo certo, na ordem de precedência', async () => {
@@ -634,6 +724,82 @@ describe('Runs (e2e)', () => {
         chainDepth: 1,
       });
       expect((await getRun(first.id)).chainDepth).toBe(0);
+    });
+
+    it('a Run de origem rastreia quem acionou, o que enviou e o que voltou', async () => {
+      const target = await createAgent({ name: 'Revisor' });
+      const source = await createAgent({
+        name: 'Escritor',
+        ...chainTo(target.id),
+      });
+      const gate = deferred<AgentRunResult>();
+      runner.run
+        .mockResolvedValueOnce({ ...okResult, text: 'rascunho pronto' })
+        .mockImplementationOnce(() => gate.promise);
+      const { body: first } = await startRun(source.id).expect(202);
+
+      // Enquanto o Revisor roda: acionado, com a entrada, sem retorno ainda.
+      await vi.waitFor(async () => {
+        const { handoffs } = await getRun(first.id);
+        expect(handoffs).toHaveLength(1);
+        expect(handoffs[0].status).toBe('running');
+      });
+      const pending = await getRun(first.id);
+      expect(pending.handoffs[0]).toMatchObject({
+        agent: { id: target.id, name: 'Revisor' },
+        input: 'rascunho pronto',
+        output: null,
+        finishedAt: null,
+      });
+
+      gate.resolve({ ...okResult, text: 'revisado' });
+      await executor.idle();
+      const done = await getRun(first.id);
+      expect(done.parentRun).toBeNull();
+      expect(done.handoffs).toEqual([
+        {
+          runId: expect.any(String),
+          agent: { id: target.id, name: 'Revisor' },
+          status: 'succeeded',
+          input: 'rascunho pronto',
+          output: 'revisado',
+          error: null,
+          createdAt: expect.any(String),
+          startedAt: expect.any(String),
+          finishedAt: expect.any(String),
+        },
+      ]);
+      const child = await getRun(done.handoffs[0].runId);
+      expect(child.parentRun).toEqual({
+        id: first.id,
+        agent: { id: source.id, name: 'Escritor' },
+      });
+      expect(child.handoffs).toEqual([]);
+    });
+
+    it('alvo bloqueado aparece como acionamento que falhou, com o motivo', async () => {
+      // Só a Anthropic tem chave nos e2e: o alvo da OpenAI nasce failed.
+      const target = await createAgent({
+        name: 'Sem chave',
+        model: 'openai/gpt-5.5',
+      });
+      const source = await createAgent({
+        name: 'Escritor',
+        ...chainTo(target.id),
+      });
+      runner.run.mockResolvedValueOnce({ ...okResult, text: 'rascunho' });
+      const { body: first } = await startRun(source.id).expect(202);
+      await executor.idle();
+      const { handoffs } = await getRun(first.id);
+      expect(handoffs).toEqual([
+        expect.objectContaining({
+          agent: { id: target.id, name: 'Sem chave' },
+          status: 'failed',
+          input: 'rascunho',
+          output: null,
+          error: expect.stringContaining('OpenAI'),
+        }),
+      ]);
     });
 
     it('um ciclo A → B → A para no limite de profundidade', async () => {
@@ -722,6 +888,377 @@ describe('Runs (e2e)', () => {
         .send({ tools: ['ftp'] })
         .expect(400);
       expect(error.issues[0].path).toBe('tools');
+    });
+  });
+
+  describe('loop: estado atual, objetivo e transições', () => {
+    it('objetivo versiona com o agente e chega ao runner', async () => {
+      const agent = await createAgent({ objective: '  Entregar 3 tópicos  ' });
+      const { body: created } = await http()
+        .get(`/agents/${agent.id}`)
+        .expect(200);
+      expect(created.objective).toBe('Entregar 3 tópicos');
+
+      const { body: edited } = await http()
+        .patch(`/agents/${agent.id}`)
+        .send({ objective: 'Entregar 5 tópicos' })
+        .expect(200);
+      expect(edited.currentVersion).toBe(2);
+      const { body: v1 } = await http()
+        .get(`/agents/${agent.id}/versions/1`)
+        .expect(200);
+      expect(v1.objective).toBe('Entregar 3 tópicos');
+
+      await startRun(agent.id).expect(202);
+      await executor.idle();
+      expect(runner.run).toHaveBeenCalledWith(
+        expect.objectContaining({
+          version: expect.objectContaining({
+            number: 2,
+            objective: 'Entregar 5 tópicos',
+          }),
+        }),
+      );
+    });
+
+    it('temperatura e modo de execução versionam e chegam ao runner', async () => {
+      const agent = await createAgent({
+        temperature: 0.7,
+        executionMode: 'single_shot',
+      });
+      const { body: created } = await http()
+        .get(`/agents/${agent.id}`)
+        .expect(200);
+      expect(created).toMatchObject({
+        temperature: 0.7,
+        executionMode: 'single_shot',
+        currentVersion: 1,
+      });
+
+      // Mudar a temperatura cria versão; null volta ao padrão do provedor.
+      const { body: edited } = await http()
+        .patch(`/agents/${agent.id}`)
+        .send({ temperature: null, executionMode: 'loop' })
+        .expect(200);
+      expect(edited).toMatchObject({
+        temperature: null,
+        executionMode: 'loop',
+        currentVersion: 2,
+      });
+      const { body: v1 } = await http()
+        .get(`/agents/${agent.id}/versions/1`)
+        .expect(200);
+      expect(v1).toMatchObject({
+        temperature: 0.7,
+        executionMode: 'single_shot',
+      });
+      const { body: versions } = await http()
+        .get(`/agents/${agent.id}/versions`)
+        .expect(200);
+      expect(versions.items[1]).toMatchObject({
+        number: 1,
+        temperature: 0.7,
+        executionMode: 'single_shot',
+      });
+
+      await http()
+        .patch(`/agents/${agent.id}`)
+        .send({ temperature: 1.234 })
+        .expect(200);
+      await startRun(agent.id).expect(202);
+      await executor.idle();
+      expect(runner.run).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          version: expect.objectContaining({
+            number: 3,
+            temperature: 1.23,
+            executionMode: 'loop',
+          }),
+        }),
+      );
+    });
+
+    it('recusa temperatura fora de 0 a 2 e modo desconhecido', async () => {
+      const agent = await createAgent();
+      await http()
+        .patch(`/agents/${agent.id}`)
+        .send({ temperature: 2.5 })
+        .expect(400);
+      await http()
+        .patch(`/agents/${agent.id}`)
+        .send({ temperature: -0.1 })
+        .expect(400);
+      await http()
+        .patch(`/agents/${agent.id}`)
+        .send({ executionMode: 'turbo' })
+        .expect(400);
+      const { body } = await http().get(`/agents/${agent.id}`).expect(200);
+      expect(body).toMatchObject({
+        temperature: null,
+        executionMode: 'loop',
+        currentVersion: 1,
+      });
+    });
+
+    it('grava o estado atual ao vivo e, no fim, o objetivo e as transições', async () => {
+      const gate = deferred<void>();
+      const seen = deferred<void>();
+      runner.run.mockImplementationOnce(async (req) => {
+        req.onProgress?.({
+          state: 'acting',
+          iteration: 1,
+          objective: 'Resumir',
+          goalStatus: 'in_progress',
+          progress: 'lendo a entrada',
+        });
+        seen.resolve();
+        await gate.promise;
+        return {
+          ...okResult,
+          finishReason: 'goal_achieved',
+          loop: {
+            state: 'completed',
+            objective: 'Resumir',
+            goalStatus: 'achieved',
+            progress: 'resumo pronto',
+            transitions: [
+              {
+                index: 0,
+                from: 'idle',
+                to: 'perceiving',
+                event: 'start',
+                iteration: 1,
+                reason: 'Início',
+              },
+              {
+                index: 1,
+                from: 'perceiving',
+                to: 'reasoning',
+                event: 'perceived',
+                iteration: 1,
+                reason: 'Percepção pronta',
+              },
+              {
+                index: 2,
+                from: 'reasoning',
+                to: 'completed',
+                event: 'answered',
+                iteration: 1,
+                reason: 'Objetivo alcançado',
+              },
+            ],
+          },
+        };
+      });
+      const agent = await createAgent();
+      const { body } = await startRun(agent.id).expect(202);
+
+      await seen.promise;
+      await vi.waitFor(async () => {
+        const running = await getRun(body.id);
+        expect(running.loop).toEqual({
+          state: 'acting',
+          objective: 'Resumir',
+          goalStatus: 'in_progress',
+          progress: 'lendo a entrada',
+        });
+      });
+
+      gate.resolve();
+      await executor.idle();
+      const run = await getRun(body.id);
+      expect(run.loop).toEqual({
+        state: 'completed',
+        objective: 'Resumir',
+        goalStatus: 'achieved',
+        progress: 'resumo pronto',
+      });
+      expect(run.transitions.map((t: { event: string }) => t.event)).toEqual([
+        'start',
+        'perceived',
+        'answered',
+      ]);
+      expect(run.transitions[2]).toEqual({
+        index: 2,
+        from: 'reasoning',
+        to: 'completed',
+        event: 'answered',
+        iteration: 1,
+        reason: 'Objetivo alcançado',
+      });
+    });
+
+    it('Runs sem loop seguem com loop nulo e sem transições', async () => {
+      const agent = await createAgent();
+      const { body } = await startRun(agent.id).expect(202);
+      await executor.idle();
+      const run = await getRun(body.id);
+      expect(run.loop).toBeNull();
+      expect(run.transitions).toEqual([]);
+    });
+  });
+
+  describe('perguntas ao usuário', () => {
+    const questions = [
+      { question: 'Qual banco de dados?', options: ['PostgreSQL', 'MySQL'] },
+      { question: 'Qual o nome da tabela?', options: [] },
+    ];
+    const checkpoint = { version: 1, iteration: 1, history: [] };
+    const pausedResult: AgentRunResult = {
+      ...okResult,
+      text: '',
+      pause: { questions, checkpoint },
+      loop: {
+        state: 'waiting_user',
+        objective: 'Gerar o script',
+        goalStatus: 'in_progress',
+        progress: 'falta saber o banco',
+        transitions: [
+          {
+            index: 0,
+            from: 'idle',
+            to: 'perceiving',
+            event: 'start',
+            iteration: 1,
+            reason: 'início',
+          },
+          {
+            index: 1,
+            from: 'perceiving',
+            to: 'reasoning',
+            event: 'perceived',
+            iteration: 1,
+            reason: 'percebeu',
+          },
+          {
+            index: 2,
+            from: 'reasoning',
+            to: 'waiting_user',
+            event: 'asked',
+            iteration: 1,
+            reason: 'Perguntou ao usuário',
+          },
+        ],
+      },
+    };
+    const answer = (runId: string, answers: unknown) =>
+      http().post(`/runs/${runId}/answers`).send({ answers });
+
+    const pauseRun = async (agentId: string) => {
+      runner.run.mockResolvedValueOnce(pausedResult);
+      const { body } = await startRun(agentId, { input: 'gere o SQL' }).expect(
+        202,
+      );
+      await executor.idle();
+      return body.id as string;
+    };
+
+    it('pausa em waiting_input com as perguntas e retoma com as respostas', async () => {
+      const agent = await createAgent();
+      const runId = await pauseRun(agent.id);
+
+      const paused = await getRun(runId);
+      expect(paused).toMatchObject({
+        status: 'waiting_input',
+        output: null,
+        finishedAt: null,
+        loop: { state: 'waiting_user', progress: 'falta saber o banco' },
+      });
+      expect(paused.startedAt).not.toBeNull();
+      expect(paused.questions).toEqual([
+        {
+          round: 1,
+          index: 0,
+          question: 'Qual banco de dados?',
+          options: ['PostgreSQL', 'MySQL'],
+          answer: null,
+          answeredAt: null,
+        },
+        {
+          round: 1,
+          index: 1,
+          question: 'Qual o nome da tabela?',
+          options: [],
+          answer: null,
+          answeredAt: null,
+        },
+      ]);
+
+      runner.run.mockResolvedValueOnce({
+        ...okResult,
+        text: 'select * from agentes',
+        steps: [{ ...okResult.steps[0], iteration: 2 }],
+      });
+      const { body: queued } = await answer(runId, [
+        'PostgreSQL',
+        '  agentes  ',
+      ]).expect(202);
+      expect(queued.status).toBe('queued');
+      await executor.idle();
+
+      expect(runner.run).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          input: 'gere o SQL',
+          resume: { checkpoint, answers: ['PostgreSQL', 'agentes'] },
+        }),
+      );
+      const run = await getRun(runId);
+      expect(run).toMatchObject({
+        status: 'succeeded',
+        output: 'select * from agentes',
+        startedAt: paused.startedAt,
+      });
+      expect(run.finishedAt).not.toBeNull();
+      expect(run.questions.map((q: { answer: string }) => q.answer)).toEqual([
+        'PostgreSQL',
+        'agentes',
+      ]);
+      expect(run.questions[0].answeredAt).not.toBeNull();
+      // Os passos da retomada continuam a numeração.
+      expect(run.steps.map((s: { index: number }) => s.index)).toEqual([0, 1]);
+    });
+
+    it('recusa responder Run que não espera, contagem errada ou resposta vazia', async () => {
+      const agent = await createAgent();
+      const { body: done } = await startRun(agent.id).expect(202);
+      await executor.idle();
+      const notWaiting = await answer(done.id, ['x']).expect(409);
+      expect(notWaiting.body.message).toBeDefined();
+      await answer(MISSING_ID, ['x']).expect(404);
+
+      const runId = await pauseRun(agent.id);
+      await answer(runId, ['só uma']).expect(400);
+      await answer(runId, ['PostgreSQL', '   ']).expect(400);
+      await answer(runId, []).expect(400);
+      await answer(runId, ['a', 'b', 'c', 'd', 'e']).expect(400);
+      expect((await getRun(runId)).status).toBe('waiting_input');
+      expect(runner.run).toHaveBeenCalledTimes(2);
+    });
+
+    it('pausa não dispara o trigger Agent e a varredura não encerra quem espera', async () => {
+      const target = await createAgent({ name: 'Revisor' });
+      const source = await createAgent({
+        name: 'Escritor',
+        triggers: { agent: { enabled: true, targetAgentId: target.id } },
+      });
+      const runId = await pauseRun(source.id);
+      expect(await countRuns()).toBe(1);
+
+      await db.execute(
+        sql`update runs set started_at = now() - interval '2 hours', queued_at = now() - interval '2 hours' where id = ${runId}`,
+      );
+      expect(await sweeper.sweep()).toEqual([]);
+      expect((await getRun(runId)).status).toBe('waiting_input');
+    });
+
+    it('agente com Run esperando resposta ainda conta como ativa para o cron', async () => {
+      const agent = await createAgent();
+      const runId = await pauseRun(agent.id);
+      const { body } = await http().get(`/agents/${agent.id}/runs`).expect(200);
+      expect(body.items[0]).toMatchObject({
+        id: runId,
+        status: 'waiting_input',
+      });
     });
   });
 });

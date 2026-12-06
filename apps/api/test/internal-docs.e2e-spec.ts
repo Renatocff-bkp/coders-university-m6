@@ -47,6 +47,7 @@ describe('Documentação interna (e2e)', () => {
           'PATCH /agents/{id}',
           'POST /agents',
           'POST /agents/{id}/runs',
+          'POST /runs/{id}/answers',
         ].sort(),
       );
     } finally {

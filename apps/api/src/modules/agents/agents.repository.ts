@@ -56,6 +56,9 @@ export class AgentsRepository {
             instructions: draft.instructions,
             model: draft.model,
             tools: draft.tools,
+            objective: draft.objective,
+            temperature: draft.temperature,
+            executionMode: draft.executionMode,
           })
           .returning();
         const [config] = await tx
@@ -207,6 +210,8 @@ export class AgentsRepository {
           number: full.number,
           model: full.model,
           tools: full.tools,
+          temperature: full.temperature,
+          executionMode: full.executionMode,
           createdAt: full.createdAt,
           current: full.current,
         };
@@ -298,6 +303,9 @@ export class AgentsRepository {
         instructions: draft.instructions,
         model: draft.model,
         tools: draft.tools,
+        objective: draft.objective,
+        temperature: draft.temperature,
+        executionMode: draft.executionMode,
       })
       .returning({ id: agentVersions.id });
     return version.id;
@@ -341,6 +349,9 @@ function toAgent(
     model: version.model,
     currentVersion: version.number,
     tools: version.tools,
+    objective: version.objective,
+    temperature: version.temperature,
+    executionMode: version.executionMode,
     currentVersionId: version.id,
     triggers: {
       endpoint: { enabled: config.endpointEnabled },
@@ -373,6 +384,9 @@ function toVersion(
     instructions: version.instructions,
     model: version.model,
     tools: version.tools,
+    objective: version.objective,
+    temperature: version.temperature,
+    executionMode: version.executionMode,
     createdAt: version.createdAt,
     current: version.id === currentVersionId,
   };

@@ -4,11 +4,12 @@ import { browserTimeZone } from '@/lib/time-zones';
 
 import { isKnownModel } from './models';
 import { normalizeTools } from './tools';
-import type {
-  Agent,
-  AgentFormValues,
-  CreateAgentRequest,
-  UpdateAgentRequest,
+import {
+  parseTemperature,
+  type Agent,
+  type AgentFormValues,
+  type CreateAgentRequest,
+  type UpdateAgentRequest,
 } from './types';
 
 /** Modelo pré-selecionado na criação. */
@@ -19,6 +20,9 @@ export function emptyFormValues(): AgentFormValues {
     name: '',
     description: '',
     instructions: '',
+    objective: '',
+    temperature: '',
+    executionMode: 'loop',
     model: DEFAULT_MODEL,
     endpointEnabled: true,
     cronEnabled: false,
@@ -36,6 +40,14 @@ export function agentToFormValues(agent: Agent): AgentFormValues {
     name: agent.name,
     description: agent.description,
     instructions: agent.instructions,
+    objective: agent.objective,
+    temperature:
+      agent.temperature === null
+        ? ''
+        : agent.temperature.toLocaleString('pt-BR', {
+            maximumFractionDigits: 2,
+          }),
+    executionMode: agent.executionMode,
     // Modelo fora da lista: o Select abre vazio e o envio fica bloqueado.
     model: isKnownModel(agent.model) ? agent.model : '',
     endpointEnabled: endpoint.enabled,
@@ -50,10 +62,18 @@ export function agentToFormValues(agent: Agent): AgentFormValues {
 
 export function toCreateRequest(values: AgentFormValues): CreateAgentRequest {
   const description = values.description.trim();
+  const objective = values.objective.trim();
+  const temperature = parseTemperature(values.temperature);
   return {
     name: values.name.trim(),
     ...(description ? { description } : {}),
     instructions: values.instructions,
+    ...(objective ? { objective } : {}),
+    ...(temperature === null ? {} : { temperature }),
+    // 'loop' é o padrão da API: só envia quando muda algo.
+    ...(values.executionMode === 'loop'
+      ? {}
+      : { executionMode: values.executionMode }),
     model: values.model,
     tools: normalizeTools(values.tools),
     triggers: {
@@ -89,6 +109,14 @@ export function toUpdateRequest(
   if (description !== agent.description) body.description = description;
   if (values.instructions !== agent.instructions) {
     body.instructions = values.instructions;
+  }
+  const objective = values.objective.trim();
+  if (objective !== agent.objective) body.objective = objective;
+  // Campo vazio volta ao padrão do provedor (null).
+  const temperature = parseTemperature(values.temperature);
+  if (temperature !== agent.temperature) body.temperature = temperature;
+  if (values.executionMode !== agent.executionMode) {
+    body.executionMode = values.executionMode;
   }
   if (values.model !== agent.model) body.model = values.model;
   const tools = normalizeTools(values.tools);

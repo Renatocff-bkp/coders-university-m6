@@ -3,6 +3,8 @@
 export const RUN_STATUSES = [
   'queued',
   'running',
+  /** Pausada: o agente fez perguntas e espera as respostas do usuário. */
+  'waiting_input',
   'succeeded',
   'failed',
   'cancelled',
@@ -12,7 +14,11 @@ export type RunStatus = (typeof RUN_STATUSES)[number];
 export const RUN_TRIGGERS = ['manual', 'cron', 'agent'] as const;
 export type RunTrigger = (typeof RUN_TRIGGERS)[number];
 
-export const ACTIVE_RUN_STATUSES = ['queued', 'running'] as const;
+export const ACTIVE_RUN_STATUSES = [
+  'queued',
+  'running',
+  'waiting_input',
+] as const;
 
 /** Campos comuns da Run, sem a entrada e a saída completas. */
 interface RunBase {
@@ -53,6 +59,60 @@ export const RUN_STEP_TYPES = [
 export const LOOP_PHASES = ['perceive', 'reason', 'act', 'observe'] as const;
 export type LoopPhase = (typeof LOOP_PHASES)[number];
 
+/** Estados da máquina do loop (espelha src/shared/agent-loop). */
+export const LOOP_STATES = [
+  'idle',
+  'perceiving',
+  'reasoning',
+  'acting',
+  'observing',
+  'waiting_user',
+  'completed',
+  'stopped',
+  'failed',
+] as const;
+export type LoopState = (typeof LOOP_STATES)[number];
+
+export const GOAL_STATUSES = [
+  'pending',
+  'in_progress',
+  'achieved',
+  'blocked',
+] as const;
+export type GoalStatus = (typeof GOAL_STATUSES)[number];
+
+export const LOOP_TRANSITION_EVENTS = [
+  'start',
+  'iterate',
+  'perceived',
+  'tool_chosen',
+  'answered',
+  'forced_stop',
+  'acted',
+  'asked',
+  'resumed',
+  'error',
+] as const;
+export type LoopTransitionEvent = (typeof LOOP_TRANSITION_EVENTS)[number];
+
+/** Estado atual do loop e objetivo da Run. */
+export interface RunLoop {
+  state: LoopState;
+  objective: string;
+  goalStatus: GoalStatus;
+  progress: string;
+}
+
+/** Transição da máquina de estados do loop. */
+export interface RunTransition {
+  index: number;
+  from: LoopState;
+  to: LoopState;
+  event: LoopTransitionEvent;
+  iteration: number;
+  reason: string;
+}
+
 export interface RunStep {
   index: number;
   type: (typeof RUN_STEP_TYPES)[number];
@@ -66,6 +126,19 @@ export interface RunStep {
   finishReason: string | null;
 }
 
+/** Pergunta do agente ao usuário (uma rodada pode ter várias). */
+export interface RunQuestion {
+  /** Rodada de perguntas, a partir de 1. */
+  round: number;
+  /** Posição na rodada, a partir de 0. */
+  index: number;
+  question: string;
+  /** Sugestões; o usuário pode responder com outro texto. */
+  options: string[];
+  answer: string | null;
+  answeredAt: Date | null;
+}
+
 export interface Run extends RunBase {
   input: string;
   output: string | null;
@@ -74,6 +147,32 @@ export interface Run extends RunBase {
   model: string;
   agent: { id: string; name: string };
   steps: RunStep[];
+  /** Nulo em Runs anteriores ao loop ou que ainda não começaram. */
+  loop: RunLoop | null;
+  transitions: RunTransition[];
+  /** Perguntas feitas ao usuário, de todas as rodadas, em ordem. */
+  questions: RunQuestion[];
+  /** Quem acionou esta Run (trigger `agent`); nulo nas demais. */
+  parentRun: { id: string; agent: { id: string; name: string } } | null;
+  /** Agentes que esta Run acionou ao terminar, com o que receberam e devolveram. */
+  handoffs: RunHandoff[];
+}
+
+/**
+ * Acionamento de outro agente (trigger `agent`): a Run filha, a entrada que
+ * ela recebeu (a saída desta) e o que devolveu. Lido da própria Run filha,
+ * então acompanha o status dela.
+ */
+export interface RunHandoff {
+  runId: string;
+  agent: { id: string; name: string };
+  status: RunStatus;
+  input: string;
+  output: string | null;
+  error: string | null;
+  createdAt: Date;
+  startedAt: Date | null;
+  finishedAt: Date | null;
 }
 
 export interface RunPage {
@@ -96,9 +195,14 @@ export interface RunExecution {
     instructions: string;
     model: string;
     tools: string[];
+    objective: string;
+    temperature: number | null;
+    executionMode: 'loop' | 'single_shot';
   };
   chainDepth: number;
   startedAt: Date;
+  /** Retomada depois das respostas do usuário (null na primeira execução). */
+  resume: { checkpoint: unknown; answers: string[] } | null;
 }
 
 export interface RunOutcome {
@@ -112,6 +216,13 @@ export interface RunOutcome {
   finishedAt: Date;
   durationMs: number;
   steps: Omit<RunStep, 'index'>[];
+  loop: RunLoop | null;
+  transitions: RunTransition[];
+  /** O agente pausou para perguntar: grava as perguntas e o checkpoint. */
+  pause: {
+    questions: { question: string; options: string[] }[];
+    checkpoint: unknown;
+  } | null;
 }
 
 export interface NewRun {

@@ -21,3 +21,13 @@ export class RunRefusedError extends RunDomainError {
     super(message);
   }
 }
+
+/** Respostas para uma Run que não está esperando o usuário (`409`). */
+export class RunNotWaitingError extends RunDomainError {
+  constructor(readonly runId: string) {
+    super('Esta execução não está esperando respostas.');
+  }
+}
+
+/** Respostas que não fecham com as perguntas pendentes (`400`). */
+export class RunAnswersInvalidError extends RunDomainError {}

@@ -53,16 +53,18 @@ const useCalc = (thought: string, input: unknown = { x: 1 }): Decision => ({
   thought,
   tool: 'calc',
   input,
+  goal: { status: 'in_progress', progress: `passo ${thought}` },
 });
 const answer = (text: string): Decision => ({
   kind: 'final_answer',
   thought: 'pronto',
   answer: text,
+  goal: { status: 'achieved', progress: 'feito' },
 });
 
 const signal = () => new AbortController().signal;
 const loop = (maxIterations = 5, maxRepeatedActions = 3) =>
-  new AgentLoop({ maxIterations, maxRepeatedActions });
+  new AgentLoop({ maxIterations, maxRepeatedActions, maxQuestionRounds: 2 });
 
 describe('AgentLoop', () => {
   it('sem precisar de tools, responde na primeira volta', async () => {
@@ -75,7 +77,7 @@ describe('AgentLoop', () => {
     });
     expect(result).toMatchObject({
       answer: 'oi',
-      stopReason: 'final_answer',
+      stopReason: 'goal_achieved',
       iterations: 1,
       usage,
     });
@@ -259,6 +261,14 @@ describe('renderPerception', () => {
   it('inclui tarefa, ferramentas, histórico e a volta atual', () => {
     const text = renderPerception({
       task: 'Pesquise X',
+      objective: 'Listar 3 fontes sobre X',
+      current: {
+        state: 'perceiving',
+        goalStatus: 'in_progress',
+        progress: 'achei 1 fonte',
+        toolCalls: 1,
+        failedToolCalls: 0,
+      },
       iteration: 2,
       maxIterations: 8,
       tools: [
@@ -283,8 +293,14 @@ describe('renderPerception', () => {
         },
       ],
       mustAnswer: null,
+      canAsk: true,
     });
     expect(text).toContain('# Tarefa\nPesquise X');
+    expect(text).toContain('# Objetivo\nListar 3 fontes sobre X');
+    expect(text).toContain('- Objetivo: em andamento');
+    expect(text).toContain('- Progresso: achei 1 fonte');
+    expect(text).toContain('# Transições possíveis a partir daqui');
+    expect(text).toContain('`goalStatus`');
     expect(text).toContain('## google_search\nBusca');
     expect(text).toContain('Ação: google_search com {"query":"X"}');
     expect(text).toContain('Observação (sucesso):\nresultados');
@@ -297,10 +313,12 @@ describe('loadAgentLoopConfig', () => {
     expect(loadAgentLoopConfig({})).toEqual({
       maxIterations: 8,
       maxRepeatedActions: 3,
+      maxQuestionRounds: 3,
     });
     expect(loadAgentLoopConfig({ AGENT_LOOP_MAX_ITERATIONS: '3' })).toEqual({
       maxIterations: 3,
       maxRepeatedActions: 3,
+      maxQuestionRounds: 3,
     });
     expect(() =>
       loadAgentLoopConfig({ AGENT_LOOP_MAX_ITERATIONS: '0' }),

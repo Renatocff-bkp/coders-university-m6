@@ -1,6 +1,11 @@
 import { ALLOWED_MODELS } from '../../../../../../shared/mastra/models.js';
 import { AGENT_TOOL_IDS } from '../../../../../../shared/mastra/tools/tool-catalog.js';
-import { AGENT_STATUS_FILTERS } from '../../../../agent.types.js';
+import {
+  AGENT_STATUS_FILTERS,
+  EXECUTION_MODES,
+  TEMPERATURE_MAX,
+  TEMPERATURE_MIN,
+} from '../../../../agent.types.js';
 import { z } from './zod.js';
 
 const endpointTriggerSchema = z.strictObject({
@@ -53,6 +58,28 @@ export const createAgentSchema = z
         description: 'Tools habilitadas (cursor, shell, google_search)',
         example: ['google_search'],
       }),
+    objective: z.string().trim().max(2_000).optional().meta({
+      description:
+        'Objetivo do loop: o que conta como terminado. Vazio: a entrada da Run é o objetivo',
+      example: 'Entregar um resumo com as 3 notícias mais relevantes do dia',
+    }),
+    temperature: z
+      .number()
+      .min(TEMPERATURE_MIN)
+      .max(TEMPERATURE_MAX)
+      // Duas casas, como no banco (numeric(3,2)).
+      .transform((value) => Math.round(value * 100) / 100)
+      .nullable()
+      .optional()
+      .meta({
+        description:
+          'Temperatura do modelo (0 a 2). Nula ou ausente: padrão do provedor',
+        example: 0.7,
+      }),
+    executionMode: z.enum(EXECUTION_MODES).optional().meta({
+      description:
+        'loop (padrão): Perceber → Raciocinar → Agir → Observar, com tools e perguntas. single_shot: uma chamada ao modelo, sem tools',
+    }),
     triggers: triggersSchema.optional(),
   })
   .meta({ id: 'CreateAgentRequest' });

@@ -1,5 +1,16 @@
 import { Inject, Injectable } from '@nestjs/common';
-import { and, asc, count, desc, eq, inArray, lt, sql } from 'drizzle-orm';
+import {
+  and,
+  asc,
+  count,
+  desc,
+  eq,
+  inArray,
+  isNotNull,
+  lt,
+  or,
+  sql,
+} from 'drizzle-orm';
 
 import {
   DATABASE,
@@ -9,7 +20,9 @@ import {
   agents,
   agentVersions,
   runs,
+  runQuestions,
   runSteps,
+  runTransitions,
   type RunRow,
 } from '../../shared/database/schema.js';
 import type { PageQuery } from '../agents/agent.types.js';
@@ -21,6 +34,7 @@ import {
   type NewRun,
   type Run,
   type RunExecution,
+  type RunLoop,
   type RunOutcome,
   type RunPage,
   type RunSummary,
@@ -40,6 +54,8 @@ export class RunsRepository {
     const [row] = await this.db
       .insert(runs)
       .values({
+        // Nasce com pulso: se esta instância cair antes de executar, a varredura vê.
+        heartbeatAt: sql`now()`,
         agentId: run.agentId,
         agentVersionId: run.agentVersionId,
         trigger: run.trigger,
@@ -57,6 +73,7 @@ export class RunsRepository {
     const [row] = await this.db
       .insert(runs)
       .values({
+        heartbeatAt: sql`now()`,
         agentId: run.agentId,
         agentVersionId: run.agentVersionId,
         trigger: 'cron',
@@ -85,6 +102,7 @@ export class RunsRepository {
     const [row] = await this.db
       .insert(runs)
       .values({
+        heartbeatAt: sql`now()`,
         agentId: run.agentId,
         agentVersionId: run.agentVersionId,
         trigger: 'agent',
@@ -120,7 +138,12 @@ export class RunsRepository {
   async start(runId: string, now: Date): Promise<RunExecution | null> {
     const [started] = await this.db
       .update(runs)
-      .set({ status: 'running', startedAt: now })
+      // Na retomada, mantém o início original: a duração cobre a Run inteira.
+      .set({
+        status: 'running',
+        startedAt: sql`coalesce(${runs.startedAt}, ${now}::timestamptz)`,
+        heartbeatAt: now,
+      })
       .where(and(eq(runs.id, runId), eq(runs.status, 'queued')))
       .returning({ id: runs.id });
     if (!started) {
@@ -148,42 +171,145 @@ export class RunsRepository {
         instructions: row.version.instructions,
         model: row.version.model,
         tools: row.version.tools,
+        objective: row.version.objective,
+        temperature: row.version.temperature,
+        executionMode: row.version.executionMode,
       },
       chainDepth: row.run.chainDepth,
-      startedAt: now,
+      startedAt: row.run.startedAt ?? now,
+      resume:
+        row.run.loopCheckpoint === null
+          ? null
+          : {
+              checkpoint: row.run.loopCheckpoint,
+              answers: (await this.lastRound(runId)).map(
+                (question) => question.answer ?? '',
+              ),
+            },
     };
   }
 
+  /** Perguntas da rodada mais recente, em ordem. */
+  async lastRound(runId: string, db: Database = this.db) {
+    return db
+      .select()
+      .from(runQuestions)
+      .where(
+        and(
+          eq(runQuestions.runId, runId),
+          eq(
+            runQuestions.round,
+            sql`(select max(${runQuestions.round}) from ${runQuestions} where ${runQuestions.runId} = ${runId})`,
+          ),
+        ),
+      )
+      .orderBy(asc(runQuestions.index));
+  }
+
   /**
-   * `running` → `succeeded`/`failed`, com os passos, numa transação. Devolve
-   * `false` se a Run já não estava `running` (ex.: varrida no meio).
+   * Respostas do usuário: `waiting_input` → `queued` e grava cada resposta na
+   * rodada pendente. Devolve `false` se a Run já não esperava respostas.
+   */
+  async answer(runId: string, answers: string[], now: Date): Promise<boolean> {
+    return this.db.transaction(async (tx) => {
+      const [queued] = await tx
+        .update(runs)
+        .set({ status: 'queued', queuedAt: now, heartbeatAt: now })
+        .where(and(eq(runs.id, runId), eq(runs.status, 'waiting_input')))
+        .returning({ id: runs.id });
+      if (!queued) {
+        return false;
+      }
+      const pending = await this.lastRound(runId, tx as unknown as Database);
+      for (const question of pending) {
+        await tx
+          .update(runQuestions)
+          .set({ answer: answers[question.index] ?? '', answeredAt: now })
+          .where(eq(runQuestions.id, question.id));
+      }
+      return true;
+    });
+  }
+
+  /**
+   * Estado atual do loop, gravado a cada transição enquanto a Run roda.
+   * Condicional a `running`, para não sobrescrever uma Run já encerrada.
+   */
+  async updateLoop(runId: string, loop: RunLoop): Promise<void> {
+    await this.db
+      .update(runs)
+      .set(loopColumns(loop))
+      .where(and(eq(runs.id, runId), eq(runs.status, 'running')));
+  }
+
+  /**
+   * `running` → `succeeded`/`failed`, ou `waiting_input` quando o agente
+   * pausou para perguntar, com os passos, numa transação. Passos e transições
+   * de uma retomada continuam a numeração. Devolve `false` se a Run já não
+   * estava `running` (ex.: varrida no meio).
    */
   async finish(runId: string, outcome: RunOutcome): Promise<boolean> {
     return this.db.transaction(async (tx) => {
       const [updated] = await tx
         .update(runs)
         .set({
-          status: outcome.error === null ? 'succeeded' : 'failed',
-          output: outcome.output,
+          status: outcome.pause
+            ? 'waiting_input'
+            : outcome.error === null
+              ? 'succeeded'
+              : 'failed',
+          loopCheckpoint: outcome.pause?.checkpoint ?? null,
+          output: outcome.pause ? null : outcome.output,
           error: outcome.error,
           finishReason: outcome.finishReason,
           inputTokens: outcome.inputTokens,
           outputTokens: outcome.outputTokens,
           totalTokens: outcome.totalTokens,
           costUsd: outcome.costUsd,
-          finishedAt: outcome.finishedAt,
+          // Pausada não terminou: sem `finished_at` até a retomada acabar.
+          finishedAt: outcome.pause ? null : outcome.finishedAt,
           durationMs: outcome.durationMs,
+          // Sem o estado final do loop (ex.: timeout antes de o loop devolver),
+          // a falha não pode deixar a Run presa num estado intermediário.
+          ...(outcome.loop
+            ? loopColumns(outcome.loop)
+            : outcome.error !== null
+              ? { loopState: failedLoopState }
+              : {}),
         })
         .where(and(eq(runs.id, runId), eq(runs.status, 'running')))
         .returning({ id: runs.id });
       if (!updated) {
         return false;
       }
-      if (outcome.steps.length > 0) {
-        await tx.insert(runSteps).values(
-          outcome.steps.map((step, index) => ({
+      if (outcome.pause) {
+        const [{ round }] = await tx
+          .select({
+            round: sql<number>`coalesce(max(${runQuestions.round}), 0)::int + 1`,
+          })
+          .from(runQuestions)
+          .where(eq(runQuestions.runId, runId));
+        await tx.insert(runQuestions).values(
+          outcome.pause.questions.map((question, index) => ({
             runId,
+            round,
             index,
+            question: question.question,
+            options: question.options,
+          })),
+        );
+      }
+      if (outcome.steps.length > 0) {
+        const [{ next }] = await tx
+          .select({
+            next: sql<number>`coalesce(max(${runSteps.index}), -1)::int + 1`,
+          })
+          .from(runSteps)
+          .where(eq(runSteps.runId, runId));
+        await tx.insert(runSteps).values(
+          outcome.steps.map((step, offset) => ({
+            runId,
+            index: next + offset,
             type: step.type,
             phase: step.phase,
             iteration: step.iteration,
@@ -191,6 +317,19 @@ export class RunsRepository {
             inputTokens: step.inputTokens,
             outputTokens: step.outputTokens,
             finishReason: step.finishReason,
+          })),
+        );
+      }
+      if (outcome.transitions.length > 0) {
+        await tx.insert(runTransitions).values(
+          outcome.transitions.map((transition) => ({
+            runId,
+            index: transition.index,
+            fromState: transition.from,
+            toState: transition.to,
+            event: transition.event,
+            iteration: transition.iteration,
+            reason: transition.reason,
           })),
         );
       }
@@ -215,11 +354,33 @@ export class RunsRepository {
     return rows.length;
   }
 
+  /** Pulso das Runs desta instância (na fila ou rodando). */
+  async heartbeat(runIds: readonly string[], now: Date): Promise<void> {
+    if (runIds.length === 0) {
+      return;
+    }
+    await this.db
+      .update(runs)
+      .set({ heartbeatAt: now })
+      .where(
+        and(
+          inArray(runs.id, [...runIds]),
+          inArray(runs.status, ['queued', 'running']),
+        ),
+      );
+  }
+
   /**
    * Varredura (RF20): `running` iniciadas antes de `runningBefore` e `queued`
-   * criadas antes de `queuedBefore` viram `failed`. Condicional ao status.
+   * na fila desde antes de `queuedBefore` viram `failed`. Condicional ao
+   * status. Numa retomada o início original é mantido, então vale o momento
+   * em que voltou para a fila (`queued_at`). `waiting_input` nunca é varrida:
+   * espera o usuário pelo tempo que for. Com pulso (`heartbeat_at`), basta ele
+   * estar parado desde antes de `staleBefore`: a instância que executava morreu
+   * sem desligar (ex.: o watch do Nest no Windows mata o processo).
    */
   async failOrphans(input: {
+    staleBefore: Date;
     runningBefore: Date;
     queuedBefore: Date;
     error: string;
@@ -233,11 +394,18 @@ export class RunsRepository {
         error: input.error,
         finishedAt: input.now,
         durationMs,
+        loopState: failedLoopState,
       })
       .where(
         and(
           eq(runs.status, 'running'),
-          lt(runs.startedAt, input.runningBefore),
+          or(
+            stale(input.staleBefore),
+            lt(
+              sql`greatest(${runs.startedAt}, ${runs.queuedAt})`,
+              input.runningBefore,
+            ),
+          ),
         ),
       )
       .returning({ id: runs.id });
@@ -245,7 +413,10 @@ export class RunsRepository {
       .update(runs)
       .set({ status: 'failed', error: input.error, finishedAt: input.now })
       .where(
-        and(eq(runs.status, 'queued'), lt(runs.createdAt, input.queuedBefore)),
+        and(
+          eq(runs.status, 'queued'),
+          or(stale(input.staleBefore), lt(runs.queuedAt, input.queuedBefore)),
+        ),
       )
       .returning({ id: runs.id });
     return [...running, ...queued].map((row) => row.id);
@@ -294,6 +465,34 @@ export class RunsRepository {
       .from(runSteps)
       .where(eq(runSteps.runId, runId))
       .orderBy(asc(runSteps.index));
+    const transitions = await this.db
+      .select()
+      .from(runTransitions)
+      .where(eq(runTransitions.runId, runId))
+      .orderBy(asc(runTransitions.index));
+    const questions = await this.db
+      .select()
+      .from(runQuestions)
+      .where(eq(runQuestions.runId, runId))
+      .orderBy(asc(runQuestions.round), asc(runQuestions.index));
+    const handoffs = await this.db
+      .select({ run: runs, agentName: agents.name })
+      .from(runs)
+      .innerJoin(agents, eq(agents.id, runs.agentId))
+      .where(eq(runs.parentRunId, runId))
+      .orderBy(asc(runs.createdAt), asc(runs.id));
+    const [parent] = row.run.parentRunId
+      ? await this.db
+          .select({
+            id: runs.id,
+            agentId: runs.agentId,
+            agentName: agents.name,
+          })
+          .from(runs)
+          .innerJoin(agents, eq(agents.id, runs.agentId))
+          .where(eq(runs.id, row.run.parentRunId))
+          .limit(1)
+      : [];
     const {
       inputPreview: _input,
       outputPreview: _output,
@@ -317,8 +516,68 @@ export class RunsRepository {
         outputTokens: step.outputTokens,
         finishReason: step.finishReason,
       })),
+      loop: toLoop(row.run),
+      transitions: transitions.map((transition) => ({
+        index: transition.index,
+        from: transition.fromState,
+        to: transition.toState,
+        event: transition.event,
+        iteration: transition.iteration,
+        reason: transition.reason,
+      })),
+      questions: questions.map((question) => ({
+        round: question.round,
+        index: question.index,
+        question: question.question,
+        options: question.options,
+        answer: question.answer,
+        answeredAt: question.answeredAt,
+      })),
+      parentRun: parent
+        ? {
+            id: parent.id,
+            agent: { id: parent.agentId, name: parent.agentName },
+          }
+        : null,
+      handoffs: handoffs.map(({ run, agentName }) => ({
+        runId: run.id,
+        agent: { id: run.agentId, name: agentName },
+        status: run.status,
+        input: run.input,
+        output: run.output,
+        error: run.error,
+        createdAt: run.createdAt,
+        startedAt: run.startedAt,
+        finishedAt: run.finishedAt,
+      })),
     };
   }
+}
+
+/** Encerra o loop em `failed`, sem criar estado em Runs que não usaram o loop. */
+const failedLoopState = sql<
+  RunLoop['state'] | null
+>`case when ${runs.loopState} is null then null else 'failed'::loop_state end`;
+
+function loopColumns(loop: RunLoop) {
+  return {
+    loopState: loop.state,
+    objective: loop.objective,
+    goalStatus: loop.goalStatus,
+    goalProgress: loop.progress,
+  };
+}
+
+function toLoop(run: RunRow): RunLoop | null {
+  if (run.loopState === null) {
+    return null;
+  }
+  return {
+    state: run.loopState,
+    objective: run.objective ?? '',
+    goalStatus: run.goalStatus ?? 'pending',
+    progress: run.goalProgress ?? '',
+  };
 }
 
 function toSummary(run: RunRow, version: number): RunSummary {
@@ -342,4 +601,9 @@ function toSummary(run: RunRow, version: number): RunSummary {
     startedAt: run.startedAt,
     finishedAt: run.finishedAt,
   };
+}
+
+/** Tem pulso e ele parou antes do limite. */
+function stale(before: Date) {
+  return and(isNotNull(runs.heartbeatAt), lt(runs.heartbeatAt, before));
 }

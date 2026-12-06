@@ -5,6 +5,7 @@ import {
   AgentLoop,
   AgentLoopError,
   type AgentLoopConfig,
+  type LoopCheckpoint,
   type LoopResult,
   type LoopStep,
 } from '../agent-loop/index.js';
@@ -17,6 +18,7 @@ import type {
 import { AgentRegistry } from './agent.registry.js';
 import { toRunError } from './provider-errors.js';
 import { MastraReasoner } from './mastra-reasoner.js';
+import { runSingleShot } from './single-shot.js';
 import { AgentToolBox } from './tools/agent-toolbox.js';
 
 /**
@@ -44,12 +46,36 @@ export class LoopAgentRunner implements AgentRunner {
       model: request.version.model,
     });
 
+    if (request.version.executionMode === 'single_shot') {
+      return runSingleShot(agent, request);
+    }
+
     try {
       const result = await this.loop.run({
         task: request.input,
-        reasoner: new MastraReasoner(agent),
+        objective: request.version.objective,
+        reasoner: new MastraReasoner(
+          agent,
+          request.version.temperature ?? null,
+        ),
         tools: AgentToolBox.fromIds(request.version.tools ?? []),
         signal: request.signal,
+        resume: request.resume
+          ? {
+              checkpoint: toCheckpoint(request.resume.checkpoint),
+              answers: request.resume.answers,
+            }
+          : undefined,
+        onProgress: request.onProgress
+          ? (progress) =>
+              request.onProgress?.({
+                state: progress.state,
+                iteration: progress.iteration,
+                objective: progress.goal.objective,
+                goalStatus: progress.goal.status,
+                progress: progress.goal.progress,
+              })
+          : undefined,
       });
       return toRunResult(result);
     } catch (error) {
@@ -71,6 +97,14 @@ export function toRunResult(result: LoopResult): AgentRunResult {
     finishReason: result.stopReason,
     usage: result.usage,
     steps: result.steps.map(toRunStep),
+    loop: {
+      state: result.finalState,
+      objective: result.goal.objective,
+      goalStatus: result.goal.status,
+      progress: result.goal.progress,
+      transitions: result.transitions,
+    },
+    pause: result.pause ?? undefined,
   };
 }
 
@@ -95,4 +129,18 @@ function toRunStep(step: LoopStep): AgentRunStep {
     },
     finishReason: step.finishReason,
   };
+}
+
+/** O checkpoint vem do banco: confere o formato antes de retomar. */
+function toCheckpoint(value: unknown): LoopCheckpoint {
+  const checkpoint = value as Partial<LoopCheckpoint> | null;
+  if (
+    !checkpoint ||
+    checkpoint.version !== 1 ||
+    !Array.isArray(checkpoint.history) ||
+    typeof checkpoint.iteration !== 'number'
+  ) {
+    throw new Error('Checkpoint do loop inválido: não dá para retomar.');
+  }
+  return checkpoint as LoopCheckpoint;
 }

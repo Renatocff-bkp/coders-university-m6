@@ -10,9 +10,12 @@ describe('toDecision', () => {
     expect(
       toDecision({
         thought: 'buscar',
+        goalStatus: 'in_progress',
+        progress: 'andamento',
         action: 'use_tool',
         tool: 'google_search',
         toolInput: '{"query":"nest"}',
+        questions: null,
         answer: null,
       }),
     ).toEqual({
@@ -20,15 +23,19 @@ describe('toDecision', () => {
       thought: 'buscar',
       tool: 'google_search',
       input: { query: 'nest' },
+      goal: { status: 'in_progress', progress: 'andamento' },
     });
   });
 
   it('JSON inválido segue como texto para a tool recusar', () => {
     const decision = toDecision({
       thought: '',
+      goalStatus: 'in_progress',
+      progress: 'andamento',
       action: 'use_tool',
       tool: 'shell',
       toolInput: 'ls -la',
+      questions: null,
       answer: null,
     });
     expect(decision).toMatchObject({ kind: 'use_tool', input: 'ls -la' });
@@ -38,15 +45,19 @@ describe('toDecision', () => {
     expect(
       toDecision({
         thought: 'acho que é isso',
+        goalStatus: 'in_progress',
+        progress: 'andamento',
         action: 'use_tool',
         tool: null,
         toolInput: null,
+        questions: null,
         answer: null,
       }),
     ).toEqual({
       kind: 'final_answer',
       thought: 'acho que é isso',
       answer: 'acho que é isso',
+      goal: { status: 'in_progress', progress: 'andamento' },
     });
   });
 });
@@ -115,8 +126,21 @@ describe('toRunResult', () => {
   it('mapeia fases do loop para os passos da Run', () => {
     const result = toRunResult({
       answer: 'fim',
-      stopReason: 'final_answer',
+      stopReason: 'goal_achieved',
       iterations: 1,
+      finalState: 'completed',
+      goal: { objective: 'o', status: 'achieved', progress: 'p' },
+      pause: null,
+      transitions: [
+        {
+          index: 0,
+          from: 'reasoning',
+          to: 'completed',
+          event: 'answered',
+          iteration: 1,
+          reason: 'Objetivo alcançado',
+        },
+      ],
       usage: { inputTokens: 1, outputTokens: 1, totalTokens: 2 },
       steps: [
         {
@@ -154,12 +178,60 @@ describe('toRunResult', () => {
       ],
     });
     expect(result.text).toBe('fim');
-    expect(result.finishReason).toBe('final_answer');
+    expect(result.finishReason).toBe('goal_achieved');
+    expect(result.loop).toMatchObject({
+      state: 'completed',
+      objective: 'o',
+      goalStatus: 'achieved',
+      progress: 'p',
+      transitions: [{ event: 'answered', to: 'completed' }],
+    });
     expect(result.steps.map((s) => [s.type, s.phase, s.iteration])).toEqual([
       ['perception', 'perceive', 1],
       ['model', 'reason', 1],
       ['tool_call', 'act', 1],
       ['error', 'observe', 1],
     ]);
+  });
+});
+
+describe('perguntas do modelo', () => {
+  const raw = {
+    thought: 'faltam dados',
+    goalStatus: 'in_progress' as const,
+    progress: '',
+    action: 'ask_user' as const,
+    tool: null,
+    toolInput: null,
+    answer: null,
+  };
+
+  it('ask_user vira pausa com as perguntas limpas e nos limites', () => {
+    const decision = toDecision({
+      ...raw,
+      questions: [
+        {
+          question: '  Qual banco?  ',
+          options: ['Postgres', ' Postgres ', ''],
+        },
+        { question: '   ', options: ['x'] },
+        { question: 'Q2', options: ['a', 'b', 'c', 'd', 'e'] },
+        { question: 'Q3', options: [] },
+        { question: 'Q4', options: [] },
+        { question: 'Q5', options: [] },
+      ],
+    });
+    expect(decision).toMatchObject({ kind: 'ask_user' });
+    if (decision.kind !== 'ask_user') return;
+    expect(decision.questions).toEqual([
+      { question: 'Qual banco?', options: ['Postgres'] },
+      { question: 'Q2', options: ['a', 'b', 'c', 'd'] },
+      { question: 'Q3', options: [] },
+      { question: 'Q4', options: [] },
+    ]);
+  });
+
+  it('ask_user sem perguntas vira resposta final', () => {
+    expect(toDecision({ ...raw, questions: [] }).kind).toBe('final_answer');
   });
 });

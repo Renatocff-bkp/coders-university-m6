@@ -3,6 +3,16 @@
 export const AGENT_STATUSES = ['active', 'archived'] as const;
 export type AgentStatus = (typeof AGENT_STATUSES)[number];
 
+/**
+ * Modo de execução da versão: `loop` (Perceber → Raciocinar → Agir → Observar,
+ * com tools e perguntas ao usuário) ou `single_shot` (uma chamada ao modelo).
+ */
+export const EXECUTION_MODES = ['loop', 'single_shot'] as const;
+export type ExecutionMode = (typeof EXECUTION_MODES)[number];
+export const DEFAULT_EXECUTION_MODE: ExecutionMode = 'loop';
+export const TEMPERATURE_MIN = 0;
+export const TEMPERATURE_MAX = 2;
+
 export const AGENT_STATUS_FILTERS = ['active', 'archived', 'all'] as const;
 export type AgentStatusFilter = (typeof AGENT_STATUS_FILTERS)[number];
 
@@ -80,6 +90,11 @@ export interface StoredAgent {
   currentVersion: number;
   /** Ids das tools da versão atual. */
   tools: string[];
+  /** Objetivo da versão atual ('' = a entrada da Run é o objetivo). */
+  objective: string;
+  /** Temperatura da versão atual; nula = padrão do provedor. */
+  temperature: number | null;
+  executionMode: ExecutionMode;
   currentVersionId: string;
   triggers: AgentTriggers;
   createdAt: Date;
@@ -100,11 +115,17 @@ export interface AgentVersion {
   instructions: string;
   model: string;
   tools: string[];
+  objective: string;
+  temperature: number | null;
+  executionMode: ExecutionMode;
   createdAt: Date;
   current: boolean;
 }
 
-export type AgentVersionSummary = Omit<AgentVersion, 'instructions'>;
+export type AgentVersionSummary = Omit<
+  AgentVersion,
+  'instructions' | 'objective'
+>;
 
 export interface AgentVersionPage {
   items: AgentVersionSummary[];
@@ -143,6 +164,10 @@ export interface CreateAgentInput {
   instructions: string;
   model: string;
   tools?: string[];
+  objective?: string;
+  /** Nula volta ao padrão do provedor. */
+  temperature?: number | null;
+  executionMode?: ExecutionMode;
   triggers?: TriggersInput;
 }
 
@@ -155,6 +180,9 @@ export interface AgentDraft {
   instructions: string;
   model: string;
   tools: string[];
+  objective: string;
+  temperature: number | null;
+  executionMode: ExecutionMode;
   triggers: DraftTriggers;
 }
 

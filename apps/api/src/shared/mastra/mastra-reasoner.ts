@@ -2,7 +2,10 @@ import type { Agent } from '@mastra/core/agent';
 import { z } from 'zod';
 
 import {
+  MAX_OPTIONS_PER_QUESTION,
+  MAX_QUESTIONS_PER_ROUND,
   renderPerception,
+  type ClarifyingQuestion,
   type Decision,
   type LoopUsage,
   type Perception,
@@ -17,12 +20,29 @@ import {
  */
 export const decisionSchema = z.object({
   thought: z.string().describe('Raciocínio curto sobre o próximo passo'),
-  action: z.enum(['use_tool', 'final_answer']),
+  goalStatus: z
+    .enum(['in_progress', 'achieved', 'blocked'])
+    .describe('Avaliação do objetivo nesta volta'),
+  progress: z
+    .string()
+    .describe('Resumo do que já foi feito e do que falta para o objetivo'),
+  action: z.enum(['use_tool', 'ask_user', 'final_answer']),
   tool: z.string().nullable().describe('Id da ferramenta quando use_tool'),
   toolInput: z
     .string()
     .nullable()
     .describe('Entrada da ferramenta em JSON (texto) quando use_tool'),
+  questions: z
+    .array(
+      z.object({
+        question: z.string().describe('Pergunta objetiva ao usuário'),
+        options: z
+          .array(z.string())
+          .describe('2 a 4 opções curtas; vazio para resposta livre'),
+      }),
+    )
+    .nullable()
+    .describe('Perguntas ao usuário quando ask_user'),
   answer: z.string().nullable().describe('Resposta final quando final_answer'),
 });
 
@@ -33,7 +53,11 @@ export type RawDecision = z.infer<typeof decisionSchema>;
  * estruturada. O `Agent` não tem tools registradas: quem as executa é o loop.
  */
 export class MastraReasoner implements Reasoner {
-  constructor(private readonly agent: Agent) {}
+  constructor(
+    private readonly agent: Agent,
+    /** Temperatura da versão; nula: padrão do provedor. */
+    private readonly temperature: number | null = null,
+  ) {}
 
   async reason(
     perception: Perception,
@@ -42,6 +66,7 @@ export class MastraReasoner implements Reasoner {
     const output = await this.agent.generate(renderPerception(perception), {
       abortSignal: signal,
       structuredOutput: { schema: decisionSchema },
+      ...modelSettings(this.temperature),
     });
     if (output.error) {
       throw output.error;
@@ -51,7 +76,12 @@ export class MastraReasoner implements Reasoner {
       decision: raw.success
         ? toDecision(raw.data)
         : // Sem objeto válido: trata o texto como resposta final.
-          { kind: 'final_answer', thought: '', answer: output.text ?? '' },
+          {
+            kind: 'final_answer',
+            thought: '',
+            answer: output.text ?? '',
+            goal: { status: 'achieved', progress: '' },
+          },
       usage: toUsage(output.totalUsage),
       finishReason: output.finishReason ?? null,
     };
@@ -60,19 +90,44 @@ export class MastraReasoner implements Reasoner {
 
 /** Converte o formato plano do modelo na decisão do loop. */
 export function toDecision(raw: RawDecision): Decision {
+  const goal = { status: raw.goalStatus, progress: raw.progress };
   if (raw.action === 'use_tool' && raw.tool) {
     return {
       kind: 'use_tool',
       thought: raw.thought,
       tool: raw.tool,
       input: parseToolInput(raw.toolInput),
+      goal,
     };
+  }
+  const questions = normalizeQuestions(raw.questions);
+  if (raw.action === 'ask_user' && questions.length > 0) {
+    return { kind: 'ask_user', thought: raw.thought, questions, goal };
   }
   return {
     kind: 'final_answer',
     thought: raw.thought,
     answer: raw.answer ?? raw.thought,
+    goal,
   };
+}
+
+/**
+ * Limpa as perguntas do modelo: tira vazias e opções repetidas e aplica os
+ * limites de uma rodada (estilo feature-concept).
+ */
+export function normalizeQuestions(
+  raw: RawDecision['questions'],
+): ClarifyingQuestion[] {
+  return (raw ?? [])
+    .map((item) => ({
+      question: item.question.trim(),
+      options: [
+        ...new Set(item.options.map((option) => option.trim()).filter(Boolean)),
+      ].slice(0, MAX_OPTIONS_PER_QUESTION),
+    }))
+    .filter((item) => item.question.length > 0)
+    .slice(0, MAX_QUESTIONS_PER_ROUND);
 }
 
 /** JSON inválido segue como texto: a validação da tool explica o erro ao modelo. */
@@ -93,7 +148,14 @@ interface UsageLike {
   totalTokens?: number;
 }
 
-function toUsage(usage: UsageLike | undefined): LoopUsage {
+/** Configuração de chamada do modelo: só manda a temperatura se houver. */
+export function modelSettings(temperature: number | null | undefined) {
+  return temperature === null || temperature === undefined
+    ? {}
+    : { modelSettings: { temperature } };
+}
+
+export function toUsage(usage: UsageLike | undefined): LoopUsage {
   return {
     inputTokens: usage?.inputTokens ?? null,
     outputTokens: usage?.outputTokens ?? null,

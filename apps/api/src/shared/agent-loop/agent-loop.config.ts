@@ -4,6 +4,7 @@ export const AGENT_LOOP_CONFIG = Symbol('AGENT_LOOP_CONFIG');
 
 export const DEFAULT_MAX_ITERATIONS = 8;
 export const DEFAULT_MAX_REPEATED_ACTIONS = 3;
+export const DEFAULT_MAX_QUESTION_ROUNDS = 3;
 
 /** Lido no boot: valor inválido derruba a API com mensagem clara. */
 export function loadAgentLoopConfig(
@@ -19,6 +20,11 @@ export function loadAgentLoopConfig(
       env,
       'AGENT_LOOP_MAX_REPEATED_ACTIONS',
       DEFAULT_MAX_REPEATED_ACTIONS,
+    ),
+    maxQuestionRounds: positiveInt(
+      env,
+      'AGENT_LOOP_MAX_QUESTION_ROUNDS',
+      DEFAULT_MAX_QUESTION_ROUNDS,
     ),
   };
 }

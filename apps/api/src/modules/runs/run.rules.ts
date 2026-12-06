@@ -67,17 +67,30 @@ export function agentTriggerInput(output: string | null): string {
     : trimmed;
 }
 
-/** Até 160 caracteres, sem quebras de linha (RF16). */
+/**
+ * Até 160 caracteres (RF16). Mantém as quebras de linha (no máximo uma linha
+ * em branco seguida) para a tela entender o markdown; ela mostra numa linha só.
+ */
 export function preview(text: string): string;
 export function preview(text: string | null): string | null;
 export function preview(text: string | null): string | null {
   if (text === null) {
     return null;
   }
-  const flat = text.replace(/\s+/g, ' ').trim();
+  const flat = compactLines(text);
   return flat.length > PREVIEW_LENGTH
     ? `${flat.slice(0, PREVIEW_LENGTH - 1)}…`
     : flat;
+}
+
+/** Espaços colapsados em cada linha e no máximo uma linha em branco seguida. */
+function compactLines(text: string): string {
+  return text
+    .split(/\r?\n/)
+    .map((line) => line.replace(/\s+/g, ' ').trim())
+    .join('\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
 }
 
 /** Mensagem de recusa por motivo (RF7), exceto `archived` (erro da 001). */
