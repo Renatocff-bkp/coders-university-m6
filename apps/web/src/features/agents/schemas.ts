@@ -65,6 +65,7 @@ export function createAgentFormSchema(
         }, `Use um número de ${TEMPERATURE_MIN} a ${TEMPERATURE_MAX} (ex.: 0,7) ou deixe vazio.`),
       executionMode: z.enum(EXECUTION_MODES),
       model: z.enum(MODEL_IDS, { error: 'Escolha um modelo disponível.' }),
+      memoryEnabled: z.boolean(),
       endpointEnabled: z.boolean(),
       cronEnabled: z.boolean(),
       cronExpression: z.string(),

@@ -54,6 +54,15 @@ export const routes: RouteObject[] = [
                 },
                 HydrateFallback: PageFallback,
               },
+              {
+                path: 'memory',
+                lazy: async () => {
+                  const { AgentMemoryTab } =
+                    await import('@/features/memory/components/memory-tab');
+                  return { Component: AgentMemoryTab };
+                },
+                HydrateFallback: PageFallback,
+              },
             ],
           },
           {

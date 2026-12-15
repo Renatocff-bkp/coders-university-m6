@@ -141,6 +141,16 @@ export const runResponseSchema = z
       description:
         'Agentes acionados por esta execução: entrada enviada e o que devolveram',
     }),
+    notes: z.record(z.string(), z.string()).meta({
+      description:
+        'Notas da execução (memória de curto prazo): só esta Run as usa',
+    }),
+    memoriesSaved: z
+      .array(z.object({ id: z.uuid(), content: z.string() }))
+      .meta({
+        description:
+          'Memórias de longo prazo gravadas por esta execução (as ainda existentes)',
+      }),
   })
   .meta({ id: 'Run' });
 

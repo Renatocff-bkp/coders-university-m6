@@ -170,7 +170,9 @@ test('CA27: salvar instruções novas avisa a versão e atualiza o trilho', asyn
 }) => {
   await mockApi(page);
   await page.goto(`/agents/${scheduledAgent.id}/edit`);
-  await page.getByLabel('Instruções').fill('Instruções da versão 4.');
+  await page
+    .getByLabel('Instruções', { exact: true })
+    .fill('Instruções da versão 4.');
   await page.getByRole('button', { name: 'Salvar alterações' }).click();
   await expect(
     page.getByText('Alterações salvas — versão 4 criada'),

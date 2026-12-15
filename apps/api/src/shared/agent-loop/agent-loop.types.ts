@@ -67,6 +67,40 @@ export interface AnsweredQuestion {
   answer: string | null;
 }
 
+/** Limites das notas da execução (memória de curto prazo, spec 004). */
+export const MAX_NOTES = 20;
+export const MAX_NOTE_KEY_LENGTH = 60;
+export const MAX_NOTE_VALUE_LENGTH = 2_000;
+export const MAX_NOTES_TOTAL_LENGTH = 8_000;
+
+/** Uma memória de longo prazo do agente. */
+export interface MemoryItem {
+  id: string;
+  content: string;
+  createdAt: Date;
+}
+
+/** Resultado de uma operação de memória; falhas esperadas não lançam. */
+export type MemoryOutcome<T> =
+  { ok: true; value: T } | { ok: false; error: string };
+
+/**
+ * Memória de longo prazo do agente numa execução. As operações já vêm presas
+ * ao agente e à Run: o modelo nunca informa a quem a memória pertence.
+ */
+export interface AgentMemory {
+  /** As mais recentes, já cortadas pelos limites de itens e de caracteres. */
+  items: MemoryItem[];
+  /** Quantas memórias o agente tem no total (≥ `items.length`). */
+  total: number;
+  save(
+    content: string,
+  ): Promise<MemoryOutcome<{ id: string; duplicate: boolean }>>;
+  search(query: string, limit: number): Promise<MemoryOutcome<MemoryItem[]>>;
+  /** Aceita o id completo ou o prefixo curto mostrado na percepção. */
+  forget(id: string): Promise<MemoryOutcome<{ id: string }>>;
+}
+
 /** Uma volta completa do loop, como fica no histórico. */
 export interface LoopIteration {
   index: number;
@@ -127,6 +161,17 @@ export interface Perception {
   mustAnswer: MustAnswerReason | null;
   /** Se pode pausar para perguntar ao usuário nesta volta. */
   canAsk: boolean;
+  /** Memória do agente; ausente ou nula: memória desligada. */
+  memory?: PerceptionMemory | null;
+}
+
+/** O que o modelo enxerga das memórias numa volta. */
+export interface PerceptionMemory {
+  items: MemoryItem[];
+  /** Total de memórias do agente (pode ser maior que `items`). */
+  total: number;
+  /** Notas da execução atual (chave → valor). */
+  notes: Record<string, string>;
 }
 
 export type Decision = (
@@ -183,6 +228,8 @@ export interface LoopCheckpoint {
   questionRounds: number;
   /** Transições já registradas (as novas continuam a numeração). */
   transitionCount: number;
+  /** Notas da execução (ausente em checkpoints anteriores à memória). */
+  notes?: Record<string, string>;
 }
 
 /** Retomada depois da pausa: o checkpoint salvo e as respostas, na ordem. */
@@ -204,12 +251,15 @@ export interface LoopResult {
   goal: Goal;
   /** Só as transições desta execução, com a numeração continuada. */
   transitions: LoopTransition[];
+  /** Notas da execução ao terminar (vazio com a memória desligada). */
+  notes: Record<string, string>;
   /** Com `needs_input`: as perguntas e o checkpoint para retomar. */
   pause: { questions: ClarifyingQuestion[]; checkpoint: LoopCheckpoint } | null;
 }
 
 /** Aviso a cada transição, para acompanhar a execução ao vivo. */
 export interface LoopProgress {
+  notes: Record<string, string>;
   state: LoopState;
   iteration: number;
   goal: Goal;

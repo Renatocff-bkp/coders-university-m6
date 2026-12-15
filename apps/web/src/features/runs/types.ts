@@ -132,6 +132,10 @@ export interface Run extends RunBase {
   parentRun: { id: string; agent: { id: string; name: string } } | null;
   /** Agentes que esta execução acionou ao terminar. */
   handoffs: RunHandoff[];
+  /** Notas da execução (memória de curto prazo, spec 004). */
+  notes: Record<string, string>;
+  /** Memórias de longo prazo gravadas por esta execução. */
+  memoriesSaved: { id: string; content: string }[];
 }
 
 /** Acionamento de outro agente: o que foi enviado e o que ele devolveu. */

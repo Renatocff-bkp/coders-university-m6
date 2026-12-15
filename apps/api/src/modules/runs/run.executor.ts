@@ -14,6 +14,7 @@ import {
   type AgentRunResult,
   type AgentRunner,
 } from '../../shared/mastra/agent-runner.js';
+import { MemoryService } from '../memory/memory.service.js';
 import { estimateCostUsd } from '../../shared/mastra/models.js';
 import { Clock } from './run.clock.js';
 import { INTERRUPTED_MESSAGE, runErrorMessage } from './run.rules.js';
@@ -52,6 +53,7 @@ export class RunExecutor
     @Inject(AGENT_RUNNER) private readonly runner: AgentRunner,
     @Inject(RUNS_CONFIG) private readonly config: RunsConfig,
     private readonly clock: Clock,
+    private readonly memory: MemoryService,
   ) {}
 
   /**
@@ -186,6 +188,7 @@ export class RunExecutor
             objective: update.objective,
             goalStatus: update.goalStatus,
             progress: update.progress,
+            notes: update.notes,
           }),
         )
         .catch((error: unknown) => {
@@ -198,6 +201,7 @@ export class RunExecutor
     };
     let outcome: RunOutcome;
     try {
+      const memory = await this.loadMemory(execution);
       const result = await abortable(
         this.runner.run({
           agentId: execution.agentId,
@@ -206,6 +210,7 @@ export class RunExecutor
           input: execution.input,
           signal: controller.signal,
           onProgress,
+          memory,
           resume: execution.resume ?? undefined,
         }),
         controller.signal,
@@ -249,6 +254,33 @@ export class RunExecutor
           error: maskSecrets(String(error)),
         });
       }
+    }
+  }
+
+  /**
+   * Carrega a memória do agente (também na retomada, pois pode ter mudado
+   * durante a pausa). Falhar aqui não derruba a Run: segue sem memória (RNF6).
+   */
+  private async loadMemory(execution: RunExecution) {
+    if (
+      !execution.memoryEnabled ||
+      execution.version.executionMode === 'single_shot'
+    ) {
+      return undefined;
+    }
+    try {
+      return await this.memory.forAgent(execution.agentId, {
+        runId: execution.runId,
+        versionId: execution.version.id,
+      });
+    } catch (error) {
+      this.logger.warn({
+        msg: 'run.memory_load_failed',
+        runId: execution.runId,
+        agentId: execution.agentId,
+        error: maskSecrets(String(error)),
+      });
+      return undefined;
     }
   }
 
@@ -327,6 +359,7 @@ export class RunExecutor
             objective: result.loop.objective,
             goalStatus: result.loop.goalStatus,
             progress: result.loop.progress,
+            notes: result.loop.notes,
           }
         : null,
       transitions: (result.loop?.transitions ?? []).map((transition) => ({

@@ -30,6 +30,7 @@ const agent: StoredAgent = {
   temperature: null,
   executionMode: 'loop',
   currentVersionId: '11111111-1111-4111-8111-111111111111',
+  memory: { enabled: true },
   triggers: {
     endpoint: { enabled: true },
     cron: { enabled: false, expression: null, timezone: 'UTC' },
@@ -162,6 +163,7 @@ describe('AgentsService', () => {
         objective: '',
         temperature: null,
         executionMode: 'loop',
+        memory: { enabled: true },
         triggers: draftTriggers,
       });
     });

@@ -637,6 +637,38 @@ export function AgentForm({ agent }: AgentFormProps) {
         </FormSection>
 
         <FormSection
+          title="Memória"
+          description="O que o agente lembra entre execuções e anota durante cada uma. Ligar ou desligar não cria uma nova versão."
+        >
+          <Controller
+            control={control}
+            name="memoryEnabled"
+            render={({ field }) => (
+              <Field orientation="horizontal">
+                <Switch
+                  id="agent-memory"
+                  name={field.name}
+                  checked={field.value}
+                  onCheckedChange={field.onChange}
+                  onBlur={field.onBlur}
+                  ref={field.ref}
+                  aria-describedby="agent-memory-description"
+                />
+                <FieldContent>
+                  <FieldLabel htmlFor="agent-memory">Memória ligada</FieldLabel>
+                  <FieldDescription id="agent-memory-description">
+                    O agente guarda fatos que valem para as próximas execuções e
+                    mantém um bloco de notas durante cada uma.
+                    {executionMode === 'single_shot' &&
+                      ' No modo single shot a memória não é usada.'}
+                  </FieldDescription>
+                </FieldContent>
+              </Field>
+            )}
+          />
+        </FormSection>
+
+        <FormSection
           title="Como o agente roda"
           description="Defina se ele pode ser executado manualmente, se roda sozinho em uma agenda e se dispara outro agente ao terminar."
         >

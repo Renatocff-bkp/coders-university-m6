@@ -97,6 +97,8 @@ export type LoopTransitionEvent = (typeof LOOP_TRANSITION_EVENTS)[number];
 
 /** Estado atual do loop e objetivo da Run. */
 export interface RunLoop {
+  /** Notas da execução (memória de curto prazo); ausente: não altera. */
+  notes?: Record<string, string>;
   state: LoopState;
   objective: string;
   goalStatus: GoalStatus;
@@ -156,6 +158,10 @@ export interface Run extends RunBase {
   parentRun: { id: string; agent: { id: string; name: string } } | null;
   /** Agentes que esta Run acionou ao terminar, com o que receberam e devolveram. */
   handoffs: RunHandoff[];
+  /** Notas da execução (chave → valor); {} sem memória ou sem notas. */
+  notes: Record<string, string>;
+  /** Memórias de longo prazo gravadas por esta Run (preenchido pelo service). */
+  memoriesSaved: { id: string; content: string }[];
 }
 
 /**
@@ -201,6 +207,8 @@ export interface RunExecution {
   };
   chainDepth: number;
   startedAt: Date;
+  /** Memória do agente ligada (`agent_configs.memory_enabled`). */
+  memoryEnabled: boolean;
   /** Retomada depois das respostas do usuário (null na primeira execução). */
   resume: { checkpoint: unknown; answers: string[] } | null;
 }

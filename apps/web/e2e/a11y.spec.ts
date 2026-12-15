@@ -118,5 +118,7 @@ test('operável só com teclado, com foco visível (CA17)', async ({ page }) => 
   await page.keyboard.press('Space');
   await expect(manual).toHaveAttribute('aria-checked', 'false');
   await page.keyboard.press('Shift+Tab');
-  await expect(page.getByRole('combobox', { name: 'Modelo' })).toBeFocused();
+  await expect(
+    page.getByRole('switch', { name: 'Memória ligada' }),
+  ).toBeFocused();
 });

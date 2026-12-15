@@ -130,6 +130,7 @@ describe('toRunResult', () => {
       iterations: 1,
       finalState: 'completed',
       goal: { objective: 'o', status: 'achieved', progress: 'p' },
+      notes: {},
       pause: null,
       transitions: [
         {

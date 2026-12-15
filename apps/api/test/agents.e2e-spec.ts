@@ -90,6 +90,7 @@ describe('Agents (e2e)', () => {
         objective: '',
         temperature: null,
         executionMode: 'loop',
+        memory: { enabled: true },
         runnable: { manual: true, reason: null },
         triggers: { ...validPayload.triggers, agent: noAgentTrigger },
         createdAt: expect.any(String),
@@ -365,6 +366,7 @@ describe('Agents (e2e)', () => {
         objective: '',
         temperature: null,
         executionMode: 'loop',
+        memory: { enabled: true },
         triggers: {
           endpoint: { enabled: true },
           cron: { enabled: true, expression: null, timezone: 'UTC' },

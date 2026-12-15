@@ -64,6 +64,13 @@
       "when": 1796594488240,
       "tag": "0008_agent_temperature_mode",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1797370420703,
+      "tag": "0009_agent_memory",
+      "breakpoints": true
     }
   ]
 }

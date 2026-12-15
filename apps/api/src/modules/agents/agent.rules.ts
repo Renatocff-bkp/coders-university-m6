@@ -53,6 +53,7 @@ export function resolveCreate(input: CreateAgentInput): AgentDraft {
     objective: (input.objective ?? '').trim(),
     temperature: input.temperature ?? null,
     executionMode: input.executionMode ?? DEFAULT_EXECUTION_MODE,
+    memory: { enabled: input.memory?.enabled ?? true },
     triggers: {
       endpoint: { enabled: input.triggers?.endpoint?.enabled ?? true },
       cron: {
@@ -89,6 +90,7 @@ export function mergeUpdate(
     temperature:
       input.temperature === undefined ? current.temperature : input.temperature,
     executionMode: input.executionMode ?? current.executionMode,
+    memory: { enabled: input.memory?.enabled ?? current.memory.enabled },
     triggers: {
       endpoint: {
         enabled:

@@ -8,6 +8,7 @@ import type {
   CreateAgentRequest,
   UpdateAgentRequest,
 } from '../features/agents/types';
+import type { AgentMemory } from '../features/memory/types';
 import type { Run } from '../features/runs/types';
 import {
   ALL_PROVIDER_KEYS,
@@ -29,6 +30,7 @@ import {
   toSummary,
   versionsOf,
 } from './fixtures/runs';
+import { defaultMemories } from './fixtures/memories';
 
 export interface MockRequest {
   method: string;
@@ -55,6 +57,8 @@ export class MockAgentsDb {
   agents: Agent[] = [];
   versions = new Map<string, AgentVersion[]>();
   runs: Run[] = [];
+  /** Memórias de longo prazo por agente (mais nova primeiro). */
+  memories = new Map<string, AgentMemory[]>();
   providerKeys: ProviderKeys = { ...ALL_PROVIDER_KEYS };
   /** Como as próximas execuções terminam. */
   nextRunOutcome: 'succeeded' | 'failed' = 'succeeded';
@@ -78,6 +82,9 @@ export class MockAgentsDb {
     this.runs = runs
       .filter((run) => ids.has(run.agentId))
       .map((run) => structuredClone(run));
+    this.memories = new Map(
+      [...defaultMemories()].filter(([agentId]) => ids.has(agentId)),
+    );
     this.providerKeys = { ...ALL_PROVIDER_KEYS };
     this.nextRunOutcome = 'succeeded';
     this.holdRuns = false;
@@ -104,12 +111,20 @@ export class MockAgentsDb {
       if (method !== 'GET') return { status: 404, body: errorBodies.notFound };
       return this.getRun(decodeURIComponent(runMatch[1]));
     }
-    const sub = /^\/agents\/([^/]+)\/(runs|versions)(?:\/([^/]+))?\/?$/.exec(
-      path,
-    );
+    const sub =
+      /^\/agents\/([^/]+)\/(runs|versions|memories)(?:\/([^/]+))?\/?$/.exec(
+        path,
+      );
     if (sub) {
       const agent = this.find(decodeURIComponent(sub[1]));
       if (!agent) return { status: 404, body: errorBodies.notFound };
+      if (sub[2] === 'memories') {
+        return this.handleMemories(
+          agent,
+          request,
+          sub[3] === undefined ? undefined : decodeURIComponent(sub[3]),
+        );
+      }
       return sub[2] === 'runs'
         ? this.handleRuns(agent, request)
         : this.handleVersions(agent, request, sub[3]);
@@ -196,6 +211,43 @@ export class MockAgentsDb {
         items: sorted
           .slice(offset, offset + limit)
           .map(({ instructions: _instructions, ...summary }) => summary),
+        total: sorted.length,
+        limit,
+        offset,
+      },
+    };
+  }
+
+  private handleMemories(
+    agent: Agent,
+    { method, query }: MockRequest,
+    memoryId?: string,
+  ): MockResponse {
+    const memories = this.memories.get(agent.id) ?? [];
+    if (memoryId !== undefined) {
+      if (method !== 'DELETE') {
+        return { status: 404, body: errorBodies.notFound };
+      }
+      const kept = memories.filter((memory) => memory.id !== memoryId);
+      if (kept.length === memories.length) {
+        return {
+          status: 404,
+          body: { ...errorBodies.notFound, message: 'Memória não encontrada' },
+        };
+      }
+      this.memories.set(agent.id, kept);
+      return { status: 204 };
+    }
+    if (method !== 'GET') return { status: 404, body: errorBodies.notFound };
+    const limit = Number(query.get('limit') ?? 20);
+    const offset = Number(query.get('offset') ?? 0);
+    const sorted = [...memories].sort((a, b) =>
+      b.createdAt.localeCompare(a.createdAt),
+    );
+    return {
+      status: 200,
+      body: {
+        items: sorted.slice(offset, offset + limit),
         total: sorted.length,
         limit,
         offset,
@@ -426,6 +478,7 @@ export class MockAgentsDb {
       currentVersion: 1,
       tools: [...(body.tools ?? [])],
       runnable: { manual: true, reason: null },
+      memory: { enabled: body.memory?.enabled ?? true },
       triggers: {
         endpoint: { enabled: body.triggers?.endpoint?.enabled ?? true },
         cron: {
@@ -479,6 +532,7 @@ export class MockAgentsDb {
       temperature,
       executionMode,
       currentVersion: agent.currentVersion + (newVersion ? 1 : 0),
+      memory: { enabled: body.memory?.enabled ?? agent.memory.enabled },
       triggers: {
         endpoint: {
           enabled:
