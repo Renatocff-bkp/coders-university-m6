@@ -1,0 +1,13 @@
+# Quebras de linha sempre LF, inclusive no Windows (o Prettier exige LF e
+# o core.autocrlf=true deixava arquivos "modificados" sem mudança real).
+* text=auto eol=lf
+
+# Binários: sem conversão.
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.ico binary
+*.webp binary
+*.woff binary
+*.woff2 binary
