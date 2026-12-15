@@ -13,6 +13,7 @@ import {
   type LoopResult,
   type LoopStep,
   type LoopStopReason,
+  type AgentMemory,
   type LoopUsage,
   type MustAnswerReason,
   type Observation,
@@ -22,6 +23,7 @@ import {
   type ToolOutcome,
 } from './agent-loop.types.js';
 import { LoopStateMachine } from './loop-state-machine.js';
+import { composeToolBoxes, MemoryToolBox } from './memory-tools.js';
 
 /** Texto de uma observação devolvido ao modelo. */
 export const OBSERVATION_LIMIT = 8_000;
@@ -41,6 +43,8 @@ export interface AgentLoopRun {
   onProgress?: (progress: LoopProgress) => void;
   /** Continua uma execução pausada com as respostas do usuário. */
   resume?: LoopResume;
+  /** Memória do agente (spec 004); ausente: sem tools nem seções de memória. */
+  memory?: AgentMemory;
 }
 
 /**
@@ -73,6 +77,7 @@ export class AgentLoop {
     signal,
     onProgress,
     resume,
+    memory,
   }: AgentLoopRun): Promise<LoopResult> {
     const run = resume
       ? RunState.fromCheckpoint(resume)
@@ -82,10 +87,15 @@ export class AgentLoop {
           progress: '',
         });
     const firstIteration = resume ? resume.checkpoint.iteration + 1 : 1;
+    // Notas e memória só existem juntas: sem memória, nada de tools nem notas.
+    const allTools = memory
+      ? composeToolBoxes(tools, new MemoryToolBox(memory, run.notes))
+      : tools;
     const machine = new LoopStateMachine(
       (transition) => {
         try {
           onProgress?.({
+            notes: { ...run.notes },
             state: transition.to,
             iteration: transition.iteration,
             goal: { ...run.goal },
@@ -135,10 +145,11 @@ export class AgentLoop {
         const perception = this.perceive(
           task,
           iteration,
-          tools,
+          allTools,
           run,
           machine,
           mustAnswer,
+          memory,
         );
         run.step(iteration, 'perceive', describePerception(perception));
         machine.transition(
@@ -252,7 +263,7 @@ export class AgentLoop {
           clip(`${action.tool}(${stringify(action.input)})`),
         );
         const started = Date.now();
-        const outcome = await safeExecute(tools, action, signal);
+        const outcome = await safeExecute(allTools, action, signal);
 
         // 4. Observar
         const observation = this.observe(
@@ -308,6 +319,7 @@ export class AgentLoop {
     run: RunState,
     machine: LoopStateMachine,
     mustAnswer: MustAnswerReason | null,
+    memory: AgentMemory | undefined,
   ): Perception {
     return {
       task,
@@ -319,6 +331,9 @@ export class AgentLoop {
       history: [...run.history],
       mustAnswer,
       canAsk: !mustAnswer && run.questionRounds < this.config.maxQuestionRounds,
+      memory: memory
+        ? { items: memory.items, total: memory.total, notes: { ...run.notes } }
+        : null,
     };
   }
 
@@ -363,6 +378,8 @@ class RunState {
   toolCalls = 0;
   failedToolCalls = 0;
   questionRounds = 0;
+  /** Memória de curto prazo: vale só para esta execução (e suas retomadas). */
+  notes: Record<string, string> = {};
   private usage: LoopUsage = {
     inputTokens: null,
     outputTokens: null,
@@ -389,6 +406,7 @@ class RunState {
     run.toolCalls = checkpoint.toolCalls;
     run.failedToolCalls = checkpoint.failedToolCalls;
     run.questionRounds = checkpoint.questionRounds;
+    run.notes = { ...checkpoint.notes };
     run.usage = { ...checkpoint.usage };
     return run;
   }
@@ -410,6 +428,7 @@ class RunState {
       failedToolCalls: this.failedToolCalls,
       questionRounds: this.questionRounds,
       transitionCount: machine.count,
+      notes: { ...this.notes },
     };
     return {
       ...this.result('', 'needs_input', iteration, machine),
@@ -475,6 +494,7 @@ class RunState {
       finalState: machine.state,
       goal: { ...this.goal },
       transitions: machine.transitions,
+      notes: { ...this.notes },
       pause: null,
     };
   }
@@ -536,6 +556,11 @@ export function describePerception(perception: Perception): string {
       ? `ferramentas: ${perception.tools.map((tool) => tool.id).join(', ')}`
       : 'sem ferramentas nesta volta',
   ];
+  if (perception.memory) {
+    parts.push(
+      `memória: ${perception.memory.items.length} de ${perception.memory.total} memórias, ${Object.keys(perception.memory.notes).length} notas`,
+    );
+  }
   if (perception.mustAnswer === 'iteration_limit') {
     parts.push('última volta: precisa responder');
   } else if (perception.mustAnswer === 'repeated_action') {

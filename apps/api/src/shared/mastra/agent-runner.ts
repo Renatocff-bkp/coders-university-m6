@@ -4,6 +4,7 @@
 // injetam uma falsa (RNF2).
 
 import type {
+  AgentMemory,
   ClarifyingQuestion,
   GoalStatus,
   LoopState,
@@ -44,6 +45,11 @@ export interface AgentRunRequest {
    * guarda) e as respostas do usuário, na ordem das perguntas.
    */
   resume?: { checkpoint: unknown; answers: string[] };
+  /**
+   * Memória do agente nesta execução (spec 004): as recentes já carregadas e
+   * as operações presas ao agente e à Run. Ausente: memória desligada.
+   */
+  memory?: AgentMemory;
 }
 
 export interface TokenUsage {
@@ -76,6 +82,8 @@ export interface AgentRunResult {
 
 /** Estado atual do loop durante a execução. */
 export interface AgentRunProgress {
+  /** Notas da execução (memória de curto prazo) neste momento. */
+  notes?: Record<string, string>;
   state: LoopState;
   iteration: number;
   objective: string;
@@ -117,9 +125,4 @@ export class AgentRunError extends Error {
   }
 }
 
-const SECRET_PATTERN = /\b(sk|key)-[A-Za-z0-9_-]{3,}/gi;
-
-/** Mascara sequências no formato de chave (`sk-…`), para logs. */
-export function maskSecrets(text: string): string {
-  return text.replace(SECRET_PATTERN, (_, prefix: string) => `${prefix}-***`);
-}
+export { maskSecrets } from '../security/mask-secrets.js';

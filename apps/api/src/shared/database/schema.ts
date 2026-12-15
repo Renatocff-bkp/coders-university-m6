@@ -4,6 +4,7 @@ import { sql } from 'drizzle-orm';
 import {
   boolean,
   check,
+  customType,
   index,
   integer,
   jsonb,
@@ -72,6 +73,8 @@ export const agentConfigs = pgTable(
     agentTriggerEnabled: boolean('agent_trigger_enabled')
       .notNull()
       .default(false),
+    // Memória (spec 004): liga as tools de memória/notas e as seções na percepção.
+    memoryEnabled: boolean('memory_enabled').notNull().default(true),
     agentTriggerTargetId: uuid('agent_trigger_target_id').references(
       (): AnyPgColumn => agents.id,
       { onDelete: 'set null' },
@@ -233,6 +236,12 @@ export const runs = pgTable(
     objective: text('objective'),
     goalStatus: goalStatus('goal_status'),
     goalProgress: text('goal_progress'),
+    // Memória de curto prazo (spec 004): notas da execução (chave → valor).
+    // Só esta Run as lê; ficam gravadas para a web e para auditoria.
+    notes: jsonb('notes')
+      .$type<Record<string, string>>()
+      .notNull()
+      .default(sql`'{}'::jsonb`),
     // Pausa para perguntas: o que o loop precisa para continuar (JSON opaco).
     loopCheckpoint: jsonb('loop_checkpoint'),
     // Quando entrou na fila pela última vez (criação ou retomada): a varredura
@@ -359,6 +368,60 @@ export const runQuestions = pgTable(
   ],
 );
 
+const tsvector = customType<{ data: string }>({
+  dataType: () => 'tsvector',
+});
+
+/** Memória de longo prazo de um agente (spec 004), vale para todas as versões. */
+export const agentMemories = pgTable(
+  'agent_memories',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    agentId: uuid('agent_id')
+      .notNull()
+      .references(() => agents.id, { onDelete: 'cascade' }),
+    content: text('content').notNull(),
+    // Chave de deduplicação: mesmo texto, sem caixa e sem espaços nas pontas.
+    contentKey: text('content_key').generatedAlwaysAs(
+      sql`lower(btrim(content))`,
+    ),
+    // Busca textual (stemming em português) para `memory_search`.
+    search: tsvector('search').generatedAlwaysAs(
+      sql`to_tsvector('portuguese', content)`,
+    ),
+    sourceRunId: uuid('source_run_id').references(() => runs.id, {
+      onDelete: 'set null',
+    }),
+    sourceVersionId: uuid('source_version_id').references(
+      () => agentVersions.id,
+      { onDelete: 'set null' },
+    ),
+    ...timestamps,
+  },
+  (table) => [
+    index('agent_memories_agent_id_created_at_idx').on(
+      table.agentId,
+      table.createdAt.desc(),
+      table.id.desc(),
+    ),
+    uniqueIndex('agent_memories_agent_id_content_key_unique').on(
+      table.agentId,
+      table.contentKey,
+    ),
+    index('agent_memories_search_idx').using('gin', table.search),
+    index('agent_memories_source_run_id_idx')
+      .on(table.sourceRunId)
+      .where(sql`${table.sourceRunId} IS NOT NULL`),
+    index('agent_memories_source_version_id_idx')
+      .on(table.sourceVersionId)
+      .where(sql`${table.sourceVersionId} IS NOT NULL`),
+    check(
+      'agent_memories_content_length',
+      sql`char_length(${table.content}) BETWEEN 1 AND 1000`,
+    ),
+  ],
+);
+
 export type AgentRow = typeof agents.$inferSelect;
 export type AgentConfigRow = typeof agentConfigs.$inferSelect;
 export type AgentVersionRow = typeof agentVersions.$inferSelect;
@@ -366,3 +429,4 @@ export type RunRow = typeof runs.$inferSelect;
 export type RunStepRow = typeof runSteps.$inferSelect;
 export type RunTransitionRow = typeof runTransitions.$inferSelect;
 export type RunQuestionRow = typeof runQuestions.$inferSelect;
+export type AgentMemoryRow = typeof agentMemories.$inferSelect;

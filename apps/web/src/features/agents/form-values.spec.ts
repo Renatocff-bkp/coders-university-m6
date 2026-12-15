@@ -20,6 +20,7 @@ const base: AgentFormValues = {
   temperature: '',
   executionMode: 'loop',
   model: 'openai/gpt-5.6-luna',
+  memoryEnabled: true,
   endpointEnabled: true,
   cronEnabled: false,
   cronExpression: '0 9 * * *',
@@ -28,6 +29,25 @@ const base: AgentFormValues = {
   agentTriggerEnabled: false,
   agentTriggerTargetId: '',
 };
+
+describe('memória (spec 004)', () => {
+  it('na criação só envia memory quando desligada', () => {
+    expect(toCreateRequest(base)).not.toHaveProperty('memory');
+    expect(toCreateRequest({ ...base, memoryEnabled: false }).memory).toEqual({
+      enabled: false,
+    });
+  });
+
+  it('no PATCH envia só quando muda', () => {
+    const agent = scheduledAgent;
+    const values = agentToFormValues(agent);
+    expect(values.memoryEnabled).toBe(true);
+    expect(toUpdateRequest(agent, values)).toEqual({});
+    expect(toUpdateRequest(agent, { ...values, memoryEnabled: false })).toEqual(
+      { memory: { enabled: false } },
+    );
+  });
+});
 
 describe('toCreateRequest', () => {
   it('aplica trim e não envia o fuso com a agenda desligada', () => {

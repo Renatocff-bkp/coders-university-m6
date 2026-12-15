@@ -25,6 +25,7 @@ export function presentAgent(agent: Agent): AgentResponse {
     temperature: agent.temperature,
     executionMode: agent.executionMode,
     runnable: { manual: agent.runnable.manual, reason: agent.runnable.reason },
+    memory: { enabled: agent.memory.enabled },
     triggers: {
       endpoint: { enabled: agent.triggers.endpoint.enabled },
       cron: {

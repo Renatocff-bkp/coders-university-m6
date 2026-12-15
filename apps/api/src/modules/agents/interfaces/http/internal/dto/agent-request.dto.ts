@@ -81,6 +81,13 @@ export const createAgentSchema = z
         'loop (padrão): Perceber → Raciocinar → Agir → Observar, com tools e perguntas. single_shot: uma chamada ao modelo, sem tools',
     }),
     triggers: triggersSchema.optional(),
+    memory: z
+      .strictObject({ enabled: z.boolean().optional() })
+      .optional()
+      .meta({
+        description:
+          'Memória do agente (spec 004). Ligada por padrão; mudar não cria versão',
+      }),
   })
   .meta({ id: 'CreateAgentRequest' });
 

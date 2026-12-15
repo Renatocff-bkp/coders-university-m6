@@ -73,6 +73,8 @@ export function makeRun(agent: Agent, overrides: Partial<Run> = {}): Run {
     questions: [],
     parentRun: null,
     handoffs: [],
+    notes: {},
+    memoriesSaved: [],
   };
   return { ...base, ...overrides };
 }

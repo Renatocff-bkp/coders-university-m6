@@ -331,6 +331,7 @@ function toTriggerColumns(draft: AgentDraft) {
     cronTimezone: draft.triggers.cron.timezone,
     agentTriggerEnabled: draft.triggers.agent.enabled,
     agentTriggerTargetId: draft.triggers.agent.targetAgentId,
+    memoryEnabled: draft.memory.enabled,
   };
 }
 
@@ -353,6 +354,7 @@ function toAgent(
     temperature: version.temperature,
     executionMode: version.executionMode,
     currentVersionId: version.id,
+    memory: { enabled: config.memoryEnabled },
     triggers: {
       endpoint: { enabled: config.endpointEnabled },
       cron: {

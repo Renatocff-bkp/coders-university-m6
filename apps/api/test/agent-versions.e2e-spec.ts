@@ -198,6 +198,7 @@ describe('Agent versions (e2e)', () => {
         'objective',
         'temperature',
         'executionMode',
+        'memory',
       ].sort(),
     );
   });

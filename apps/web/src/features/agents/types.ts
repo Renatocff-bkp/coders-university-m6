@@ -57,6 +57,8 @@ export interface Agent {
   temperature: number | null;
   executionMode: ExecutionMode;
   runnable: AgentRunnable;
+  /** Memória de longo prazo e notas da execução (spec 004); não versiona. */
+  memory: { enabled: boolean };
   triggers: {
     endpoint: { enabled: boolean };
     cron: { enabled: boolean; expression: string | null; timezone: string };
@@ -129,6 +131,7 @@ export interface CreateAgentRequest {
   /** Nula volta ao padrão do provedor. */
   temperature?: number | null;
   executionMode?: ExecutionMode;
+  memory?: { enabled?: boolean };
   triggers?: {
     endpoint?: { enabled?: boolean };
     cron?: { enabled?: boolean; expression?: string; timezone?: string };
@@ -168,6 +171,7 @@ export interface AgentFormValues {
   executionMode: ExecutionMode;
   /** `''` quando nenhum modelo disponível está escolhido. */
   model: string;
+  memoryEnabled: boolean;
   endpointEnabled: boolean;
   cronEnabled: boolean;
   cronExpression: string;

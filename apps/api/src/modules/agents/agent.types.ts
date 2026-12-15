@@ -96,6 +96,8 @@ export interface StoredAgent {
   temperature: number | null;
   executionMode: ExecutionMode;
   currentVersionId: string;
+  /** Memória do agente (spec 004); não versiona. */
+  memory: { enabled: boolean };
   triggers: AgentTriggers;
   createdAt: Date;
   updatedAt: Date;
@@ -169,6 +171,7 @@ export interface CreateAgentInput {
   temperature?: number | null;
   executionMode?: ExecutionMode;
   triggers?: TriggersInput;
+  memory?: { enabled?: boolean };
 }
 
 export type UpdateAgentInput = Partial<CreateAgentInput>;
@@ -184,6 +187,7 @@ export interface AgentDraft {
   temperature: number | null;
   executionMode: ExecutionMode;
   triggers: DraftTriggers;
+  memory: { enabled: boolean };
 }
 
 export interface ListAgentsQuery {

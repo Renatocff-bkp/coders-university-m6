@@ -60,6 +60,7 @@ export class LoopAgentRunner implements AgentRunner {
         ),
         tools: AgentToolBox.fromIds(request.version.tools ?? []),
         signal: request.signal,
+        memory: request.memory,
         resume: request.resume
           ? {
               checkpoint: toCheckpoint(request.resume.checkpoint),
@@ -69,6 +70,7 @@ export class LoopAgentRunner implements AgentRunner {
         onProgress: request.onProgress
           ? (progress) =>
               request.onProgress?.({
+                notes: progress.notes,
                 state: progress.state,
                 iteration: progress.iteration,
                 objective: progress.goal.objective,
@@ -102,6 +104,7 @@ export function toRunResult(result: LoopResult): AgentRunResult {
       objective: result.goal.objective,
       goalStatus: result.goal.status,
       progress: result.goal.progress,
+      notes: result.notes,
       transitions: result.transitions,
     },
     pause: result.pause ?? undefined,

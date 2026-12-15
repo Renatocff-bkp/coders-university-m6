@@ -29,6 +29,7 @@ const savedAgent: StoredAgent = {
   temperature: null,
   executionMode: 'loop',
   currentVersionId: '11111111-1111-4111-8111-111111111111',
+  memory: { enabled: true },
   triggers: {
     endpoint: { enabled: true },
     cron: { enabled: false, expression: null, timezone: 'UTC' },
@@ -49,12 +50,20 @@ describe('agent.rules', () => {
         objective: '',
         temperature: null,
         executionMode: 'loop',
+        memory: { enabled: true },
         triggers: {
           endpoint: { enabled: true },
           cron: { enabled: false, expression: null, timezone: 'UTC' },
           agent: { enabled: false, targetAgentId: null },
         },
       });
+    });
+
+    it('memória nasce ligada e pode nascer desligada', () => {
+      expect(resolveCreate(baseInput).memory).toEqual({ enabled: true });
+      expect(
+        resolveCreate({ ...baseInput, memory: { enabled: false } }).memory,
+      ).toEqual({ enabled: false });
     });
 
     it('faz trim da expressão cron', () => {
@@ -132,6 +141,15 @@ describe('agent.rules', () => {
         agent: { enabled: false, targetAgentId: null },
       });
       expect(draft.instructions).toBe(savedAgent.instructions);
+    });
+
+    it('memory.enabled é mesclado e o resto da memória fica como estava', () => {
+      expect(mergeUpdate(savedAgent, { name: 'Outro' }).memory).toEqual({
+        enabled: true,
+      });
+      expect(
+        mergeUpdate(savedAgent, { memory: { enabled: false } }).memory,
+      ).toEqual({ enabled: false });
     });
 
     it('habilitar o cron sem expressão salva gera erro na validação', () => {
@@ -314,6 +332,11 @@ describe('temperatura e modo de execução', () => {
       executionMode: 'loop',
     });
     expect(mergeUpdate(tuned, { temperature: null }).temperature).toBeNull();
+  });
+
+  it('CA16: ligar ou desligar a memória não cria versão', () => {
+    const draft = mergeUpdate(savedAgent, { memory: { enabled: false } });
+    expect(createsNewVersion(savedAgent, draft)).toBe(false);
   });
 
   it('mudar temperatura ou modo cria nova versão', () => {

@@ -191,7 +191,7 @@ test.describe('formulário', () => {
     await mockApi(page);
     await page.goto('/agents/new');
     await page.getByLabel('Nome').fill('Resumo diário');
-    await page.getByLabel('Instruções').fill('Resuma o dia.');
+    await page.getByLabel('Instruções', { exact: true }).fill('Resuma o dia.');
     await page.getByRole('combobox', { name: 'Modelo' }).click();
     await page.getByRole('option', { name: 'GPT-5.6 Luna' }).click();
     await page.getByRole('button', { name: 'Criar agente' }).click();
@@ -249,20 +249,24 @@ test.describe('formulário', () => {
     await mockApi(page);
     await page.goto('/agents/new');
     await page.getByLabel('Nome').fill(scheduledAgent.name.toUpperCase());
-    await page.getByLabel('Instruções').fill('Algo.');
+    await page.getByLabel('Instruções', { exact: true }).fill('Algo.');
     await page.getByRole('button', { name: 'Criar agente' }).click();
     await expect(
       page.getByText(
         'Já existe um agente ativo com este nome. Escolha outro nome.',
       ),
     ).toBeVisible();
-    await expect(page.getByLabel('Instruções')).toHaveValue('Algo.');
+    await expect(page.getByLabel('Instruções', { exact: true })).toHaveValue(
+      'Algo.',
+    );
   });
 
   test('PATCH só com as instruções alteradas (CA11)', async ({ page }) => {
     const api = await mockApi(page);
     await page.goto(`/agents/${scheduledAgent.id}/edit`);
-    await page.getByLabel('Instruções').fill('Instruções revisadas.');
+    await page
+      .getByLabel('Instruções', { exact: true })
+      .fill('Instruções revisadas.');
     await page.getByRole('button', { name: 'Salvar alterações' }).click();
     await expect(page.getByText('Alterações salvas')).toBeVisible();
     const patch = api.requests.find((request) => request.method === 'PATCH');
@@ -341,7 +345,7 @@ test.describe('formulário', () => {
     );
     await page.goto('/agents/new');
     await page.getByLabel('Nome').fill('Com agenda');
-    await page.getByLabel('Instruções').fill('Algo.');
+    await page.getByLabel('Instruções', { exact: true }).fill('Algo.');
     await page.getByRole('switch', { name: 'Executar em uma agenda' }).click();
     await page.getByLabel('Expressão da agenda (cron)').fill('0 9 * * *');
     await page.getByRole('button', { name: 'Criar agente' }).click();

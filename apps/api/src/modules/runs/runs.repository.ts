@@ -18,6 +18,7 @@ import {
 } from '../../shared/database/database.module.js';
 import {
   agents,
+  agentConfigs,
   agentVersions,
   runs,
   runQuestions,
@@ -154,10 +155,13 @@ export class RunsRepository {
         run: runs,
         agentName: agents.name,
         version: agentVersions,
+        memoryEnabled: agentConfigs.memoryEnabled,
       })
       .from(runs)
       .innerJoin(agents, eq(agents.id, runs.agentId))
       .innerJoin(agentVersions, eq(agentVersions.id, runs.agentVersionId))
+      // Leitura de uma coluna do config do agente (spec 004, I4).
+      .innerJoin(agentConfigs, eq(agentConfigs.agentId, runs.agentId))
       .where(eq(runs.id, runId));
     return {
       runId: row.run.id,
@@ -177,6 +181,7 @@ export class RunsRepository {
       },
       chainDepth: row.run.chainDepth,
       startedAt: row.run.startedAt ?? now,
+      memoryEnabled: row.memoryEnabled,
       resume:
         row.run.loopCheckpoint === null
           ? null
@@ -539,6 +544,8 @@ export class RunsRepository {
             agent: { id: parent.agentId, name: parent.agentName },
           }
         : null,
+      notes: row.run.notes,
+      memoriesSaved: [],
       handoffs: handoffs.map(({ run, agentName }) => ({
         runId: run.id,
         agent: { id: run.agentId, name: agentName },
@@ -561,6 +568,7 @@ const failedLoopState = sql<
 
 function loopColumns(loop: RunLoop) {
   return {
+    ...(loop.notes === undefined ? {} : { notes: loop.notes }),
     loopState: loop.state,
     objective: loop.objective,
     goalStatus: loop.goalStatus,

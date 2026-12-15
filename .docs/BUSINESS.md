@@ -29,17 +29,19 @@ As quatro capacidades centrais do produto:
 
 Use estes termos no código, na API, na interface e nas specs. O modelo de dados detalhado é decidido em cada spec; aqui fica o significado.
 
-| Termo         | Código (en)    | Significado                                                                                                                     |
-| ------------- | -------------- | ------------------------------------------------------------------------------------------------------------------------------- |
-| Agente        | `Agent`        | Um agente customizado: identidade (nome, slug, descrição) e status (ativo/arquivado).                                           |
-| Configuração  | `AgentConfig`  | Configuração atual de um agente: aponta para a versão atual e guarda os triggers. 1:1 com o agente.                             |
-| Trigger       | `Trigger`      | Forma de disparar um agente: `endpoint` (execução manual pelo endpoint interno) e/ou `cron` (expressão de 5 campos + timezone). |
-| Versão        | `AgentVersion` | Configuração imutável de um agente: instruções e modelo (parâmetros e ferramentas no futuro). Numerada a partir de 1.           |
-| Ferramenta    | `Tool`         | Capacidade que o agente pode chamar durante a execução (ex.: busca HTTP, consulta a banco, servidor MCP).                       |
-| Execução      | `Run`          | Uma chamada do agente com uma entrada. Tem status, saída, erro, tokens, custo estimado e duração.                               |
-| Passo         | `RunStep`      | Evento dentro de uma execução: mensagem do modelo, chamada de ferramenta, resultado de ferramenta, erro.                        |
-| Caso de teste | `TestCase`     | Entrada + critério de sucesso usado para verificar uma versão do agente.                                                        |
-| Verificação   | `Evaluation`   | Rodada de casos de teste contra uma versão, com o resultado de cada caso (passou/falhou).                                       |
+| Termo         | Código (en)    | Significado                                                                                                                                           |
+| ------------- | -------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Agente        | `Agent`        | Um agente customizado: identidade (nome, slug, descrição) e status (ativo/arquivado).                                                                 |
+| Configuração  | `AgentConfig`  | Configuração atual de um agente: aponta para a versão atual e guarda os triggers. 1:1 com o agente.                                                   |
+| Trigger       | `Trigger`      | Forma de disparar um agente: `endpoint` (execução manual pelo endpoint interno) e/ou `cron` (expressão de 5 campos + timezone).                       |
+| Versão        | `AgentVersion` | Configuração imutável de um agente: instruções e modelo (parâmetros e ferramentas no futuro). Numerada a partir de 1.                                 |
+| Ferramenta    | `Tool`         | Capacidade que o agente pode chamar durante a execução (ex.: busca HTTP, consulta a banco, servidor MCP).                                             |
+| Execução      | `Run`          | Uma chamada do agente com uma entrada. Tem status, saída, erro, tokens, custo estimado e duração.                                                     |
+| Passo         | `RunStep`      | Evento dentro de uma execução: mensagem do modelo, chamada de ferramenta, resultado de ferramenta, erro.                                              |
+| Caso de teste | `TestCase`     | Entrada + critério de sucesso usado para verificar uma versão do agente.                                                                              |
+| Memória       | `AgentMemory`  | Fato de longo prazo que o agente decidiu guardar (`memory_save`) e que volta nas execuções seguintes. Pertence ao agente, vale para todas as versões. |
+| Nota          | `RunNote`      | Anotação de curto prazo (chave → valor) que o agente faz durante uma execução (`note_set`). Vale só para aquela execução.                             |
+| Verificação   | `Evaluation`   | Rodada de casos de teste contra uma versão, com o resultado de cada caso (passou/falhou).                                                             |
 
 ### Status de uma execução
 
@@ -64,6 +66,7 @@ Ambas internas (spec 002). A execução é assíncrona: a Run nasce `queued` e a
 - O custo de uma execução é estimado pelos preços por token do modelo no momento da execução e gravado nela; mudar o preço depois não altera execuções antigas.
 - Um agente só é executável manualmente se estiver ativo, com execução manual ligada, modelo permitido e a chave do provedor configurada na API (nesta ordem de verificação).
 - Um agente arquivado não pode ser executado, mas seu histórico continua acessível.
+- **Memória (spec 004)**: cada agente tem a própria memória de longo prazo; agentes nunca leem nem apagam a memória de outro, nem numa cadeia de trigger Agent. O agente decide o que guardar; quem cria agentes vê e esquece memórias na aba Memória. Notas valem só para a execução em que foram feitas (inclusive depois de uma pausa para perguntas). A memória é ligada por padrão, pode ser desligada por agente sem criar versão e não é usada no modo single shot. Memórias continuam guardadas quando o agente é arquivado ou ganha uma versão nova.
 - Segredos usados por agentes (chaves de provedores de LLM, tokens de ferramentas) **nunca** aparecem na interface, em logs ou na resposta da API.
 
 ## Fora do escopo (por enquanto)

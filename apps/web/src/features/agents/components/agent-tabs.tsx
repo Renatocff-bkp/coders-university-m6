@@ -11,6 +11,7 @@ export function AgentTabs({ agentId }: { agentId: string }) {
     { to: `/agents/${agentId}`, label: 'Configuração', end: true },
     { to: `/agents/${agentId}/runs`, label: 'Execuções', end: false },
     { to: `/agents/${agentId}/versions`, label: 'Versões', end: false },
+    { to: `/agents/${agentId}/memory`, label: 'Memória', end: false },
   ];
   return (
     <nav aria-label="Seções do agente" className="-mb-px overflow-x-auto">

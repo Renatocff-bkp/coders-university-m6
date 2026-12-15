@@ -43,6 +43,8 @@ describe('Documentação interna (e2e)', () => {
           'GET /agents/{id}/versions',
           'GET /agents/{id}/versions/{number}',
           'GET /agents/{id}/runs',
+          'GET /agents/{id}/memories',
+          'DELETE /agents/{id}/memories/{memoryId}',
           'GET /runs/{id}',
           'PATCH /agents/{id}',
           'POST /agents',

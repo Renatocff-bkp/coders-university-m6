@@ -60,6 +60,8 @@ export function presentRun(run: Run): RunResponse {
     parentRun: run.parentRun
       ? { id: run.parentRun.id, agent: { ...run.parentRun.agent } }
       : null,
+    notes: { ...run.notes },
+    memoriesSaved: run.memoriesSaved.map((memory) => ({ ...memory })),
     handoffs: run.handoffs.map((handoff) => ({
       ...handoff,
       agent: { ...handoff.agent },

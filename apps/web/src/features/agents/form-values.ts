@@ -24,6 +24,7 @@ export function emptyFormValues(): AgentFormValues {
     temperature: '',
     executionMode: 'loop',
     model: DEFAULT_MODEL,
+    memoryEnabled: true,
     endpointEnabled: true,
     cronEnabled: false,
     cronExpression: '',
@@ -50,6 +51,7 @@ export function agentToFormValues(agent: Agent): AgentFormValues {
     executionMode: agent.executionMode,
     // Modelo fora da lista: o Select abre vazio e o envio fica bloqueado.
     model: isKnownModel(agent.model) ? agent.model : '',
+    memoryEnabled: agent.memory.enabled,
     endpointEnabled: endpoint.enabled,
     cronEnabled: cron.enabled,
     cronExpression: cron.expression ?? '',
@@ -76,6 +78,8 @@ export function toCreateRequest(values: AgentFormValues): CreateAgentRequest {
       : { executionMode: values.executionMode }),
     model: values.model,
     tools: normalizeTools(values.tools),
+    // Ligada é o padrão da API: só envia quando desliga.
+    ...(values.memoryEnabled ? {} : { memory: { enabled: false } }),
     triggers: {
       endpoint: { enabled: values.endpointEnabled },
       agent: values.agentTriggerEnabled
@@ -122,6 +126,10 @@ export function toUpdateRequest(
   const tools = normalizeTools(values.tools);
   if (tools.join(',') !== normalizeTools(agent.tools).join(',')) {
     body.tools = tools;
+  }
+
+  if (values.memoryEnabled !== agent.memory.enabled) {
+    body.memory = { enabled: values.memoryEnabled };
   }
 
   const triggers: NonNullable<UpdateAgentRequest['triggers']> = {};

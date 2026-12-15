@@ -27,6 +27,7 @@ import {
 } from '@/lib/format';
 
 import { RunLoopState, RunTransitions } from '../components/run-loop';
+import { RunNotes, RunSavedMemories } from '../components/run-memory';
 import { RunOrigin } from '../components/run-origin';
 import {
   RunAnsweredQuestions,
@@ -204,6 +205,15 @@ function RunDetail({ run }: { run: Run }) {
           )}
 
           <RunAnsweredQuestions questions={run.questions} />
+
+          <RunNotes
+            notes={run.notes}
+            active={active && agent.data?.memory.enabled !== false}
+          />
+          <RunSavedMemories
+            agentId={run.agent.id}
+            memories={run.memoriesSaved}
+          />
 
           {(run.steps.length > 0 || run.handoffs.length > 0) && (
             <RunSteps steps={run.steps} handoffs={run.handoffs} />

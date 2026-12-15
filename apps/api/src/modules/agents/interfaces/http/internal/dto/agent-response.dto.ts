@@ -32,6 +32,9 @@ export const agentResponseSchema = z
         description:
           'Se pode executar manualmente agora e, se não, o motivo (spec 002)',
       }),
+    memory: z
+      .object({ enabled: z.boolean() })
+      .meta({ description: 'Memória de longo prazo e notas da execução' }),
     triggers: z.object({
       endpoint: z.object({ enabled: z.boolean() }),
       cron: z.object({

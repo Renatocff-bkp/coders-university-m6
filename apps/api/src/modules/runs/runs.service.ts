@@ -3,6 +3,7 @@ import { Inject, Injectable, Logger } from '@nestjs/common';
 import { AgentNotFoundError } from '../agents/agent.errors.js';
 import { AgentArchivedError } from '../agents/agent.errors.js';
 import type { PageQuery } from '../agents/agent.types.js';
+import { MemoryService } from '../memory/memory.service.js';
 import { AgentsService } from '../agents/agents.service.js';
 import { Clock } from './run.clock.js';
 import {
@@ -50,6 +51,7 @@ export class RunsService {
     private readonly repository: RunsRepository,
     private readonly agents: AgentsService,
     private readonly executor: RunExecutor,
+    private readonly memory: MemoryService,
     private readonly clock: Clock,
     @Inject(RUNS_CONFIG) private readonly config: RunsConfig,
   ) {
@@ -258,7 +260,7 @@ export class RunsService {
     if (!run) {
       throw new RunNotFoundError(runId);
     }
-    return run;
+    return { ...run, memoriesSaved: await this.memory.listByRun(runId) };
   }
 
   private skipChain(
