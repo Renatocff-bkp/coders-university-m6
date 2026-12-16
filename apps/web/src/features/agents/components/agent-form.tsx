@@ -75,7 +75,8 @@ import {
   type AgentFormField,
   type AgentFormValues,
 } from '../schemas';
-import { TOOLS } from '../tools';
+import { KNOWLEDGE_TOOL_ID, TOOLS } from '../tools';
+import { CollectionPicker } from './collection-picker';
 import { FieldMessage } from './field-message';
 import { SchedulePreview } from './schedule-preview';
 import { TimeZoneCombobox } from './time-zone-combobox';
@@ -102,6 +103,7 @@ const FIELD_ORDER: AgentFormField[] = [
   'model',
   'temperature',
   'tools',
+  'knowledgeCollectionIds',
   'cronExpression',
   'cronTimezone',
   'agentTriggerTargetId',
@@ -627,6 +629,21 @@ export function AgentForm({ agent }: AgentFormProps) {
                         <FieldDescription id={`${id}-description`}>
                           {tool.description}
                         </FieldDescription>
+                        {tool.id === KNOWLEDGE_TOOL_ID && checked && (
+                          <Controller
+                            control={control}
+                            name="knowledgeCollectionIds"
+                            render={({ field: collections, fieldState }) => (
+                              <CollectionPicker
+                                value={collections.value}
+                                onChange={collections.onChange}
+                                onBlur={collections.onBlur}
+                                buttonRef={collections.ref}
+                                error={fieldState.error?.message}
+                              />
+                            )}
+                          />
+                        )}
                       </FieldContent>
                     </Field>
                   );

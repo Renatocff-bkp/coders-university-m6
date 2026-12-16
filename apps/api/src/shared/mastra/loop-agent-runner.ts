@@ -58,7 +58,9 @@ export class LoopAgentRunner implements AgentRunner {
           agent,
           request.version.temperature ?? null,
         ),
-        tools: AgentToolBox.fromIds(request.version.tools ?? []),
+        tools: AgentToolBox.fromIds(request.version.tools ?? [], undefined, {
+          knowledge: request.knowledge,
+        }),
         signal: request.signal,
         memory: request.memory,
         resume: request.resume

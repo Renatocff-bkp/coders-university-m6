@@ -28,6 +28,7 @@ const savedAgent: StoredAgent = {
   objective: '',
   temperature: null,
   executionMode: 'loop',
+  knowledgeCollectionIds: [],
   currentVersionId: '11111111-1111-4111-8111-111111111111',
   memory: { enabled: true },
   triggers: {
@@ -50,6 +51,7 @@ describe('agent.rules', () => {
         objective: '',
         temperature: null,
         executionMode: 'loop',
+        knowledgeCollectionIds: [],
         memory: { enabled: true },
         triggers: {
           endpoint: { enabled: true },
@@ -348,6 +350,68 @@ describe('temperatura e modo de execução', () => {
         ...savedAgent,
         executionMode: 'single_shot',
       }),
+    ).toBe(true);
+  });
+});
+
+describe('knowledgeCollectionIds (spec 005)', () => {
+  const c1 = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+  const c2 = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+
+  it('exige coleção quando a tool knowledge_search está ligada', () => {
+    const draft = resolveCreate({ ...baseInput, tools: ['knowledge_search'] });
+    expect(validateDraft(draft)).toContainEqual({
+      path: 'knowledgeCollectionIds',
+      message: expect.stringContaining('ao menos uma coleção'),
+    });
+  });
+
+  it('recusa coleções sem a tool', () => {
+    const draft = resolveCreate({ ...baseInput, knowledgeCollectionIds: [c1] });
+    expect(validateDraft(draft)).toContainEqual({
+      path: 'knowledgeCollectionIds',
+      message: expect.stringContaining('knowledge_search'),
+    });
+  });
+
+  it('normaliza (sem repetir, ordenado) e aceita com a tool', () => {
+    const draft = resolveCreate({
+      ...baseInput,
+      tools: ['knowledge_search'],
+      knowledgeCollectionIds: [c2, c1, c2],
+    });
+    expect(draft.knowledgeCollectionIds).toEqual([c1, c2]);
+    expect(validateDraft(draft)).toEqual([]);
+  });
+
+  it('desligar a tool num PATCH tira as coleções junto', () => {
+    const current: StoredAgent = {
+      ...savedAgent,
+      tools: ['knowledge_search'],
+      knowledgeCollectionIds: [c1],
+    };
+    expect(mergeUpdate(current, { tools: [] }).knowledgeCollectionIds).toEqual(
+      [],
+    );
+    expect(
+      mergeUpdate(current, { name: 'Outro' }).knowledgeCollectionIds,
+    ).toEqual([c1]);
+  });
+
+  it('mudar as coleções cria nova versão; a ordem não importa', () => {
+    const current = {
+      ...savedAgent,
+      tools: ['knowledge_search'],
+      knowledgeCollectionIds: [c1, c2],
+    };
+    expect(
+      createsNewVersion(current, {
+        ...current,
+        knowledgeCollectionIds: [c2, c1],
+      }),
+    ).toBe(false);
+    expect(
+      createsNewVersion(current, { ...current, knowledgeCollectionIds: [c1] }),
     ).toBe(true);
   });
 });

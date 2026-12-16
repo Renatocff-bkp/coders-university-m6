@@ -56,6 +56,8 @@ export interface Agent {
   /** Temperatura do modelo (0 a 2); nula = padrão do provedor. */
   temperature: number | null;
   executionMode: ExecutionMode;
+  /** Coleções que a tool `knowledge_search` consulta (spec 005). */
+  knowledgeCollectionIds: string[];
   runnable: AgentRunnable;
   /** Memória de longo prazo e notas da execução (spec 004); não versiona. */
   memory: { enabled: boolean };
@@ -87,6 +89,7 @@ export interface AgentVersionSummary {
   tools: string[];
   temperature: number | null;
   executionMode: ExecutionMode;
+  knowledgeCollectionIds: string[];
   createdAt: string;
   current: boolean;
 }
@@ -131,6 +134,7 @@ export interface CreateAgentRequest {
   /** Nula volta ao padrão do provedor. */
   temperature?: number | null;
   executionMode?: ExecutionMode;
+  knowledgeCollectionIds?: string[];
   memory?: { enabled?: boolean };
   triggers?: {
     endpoint?: { enabled?: boolean };
@@ -153,6 +157,7 @@ export const FORM_FIELD_PATHS = [
   'triggers.cron.expression',
   'triggers.cron.timezone',
   'tools',
+  'knowledgeCollectionIds',
   'triggers.agent.targetAgentId',
 ] as const;
 export type FormFieldPath = (typeof FORM_FIELD_PATHS)[number];
@@ -177,6 +182,8 @@ export interface AgentFormValues {
   cronExpression: string;
   cronTimezone: string;
   tools: string[];
+  /** Coleções da base de conhecimento (com a tool `knowledge_search`). */
+  knowledgeCollectionIds: string[];
   agentTriggerEnabled: boolean;
   /** `''` quando nenhum agente está escolhido. */
   agentTriggerTargetId: string;
@@ -196,6 +203,7 @@ export const API_PATH_TO_FIELD: Record<FormFieldPath, AgentFormField> = {
   'triggers.cron.expression': 'cronExpression',
   'triggers.cron.timezone': 'cronTimezone',
   tools: 'tools',
+  knowledgeCollectionIds: 'knowledgeCollectionIds',
   'triggers.agent.targetAgentId': 'agentTriggerTargetId',
 };
 

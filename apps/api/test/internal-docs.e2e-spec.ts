@@ -50,6 +50,20 @@ describe('Documentação interna (e2e)', () => {
           'POST /agents',
           'POST /agents/{id}/runs',
           'POST /runs/{id}/answers',
+          // Base de conhecimento (spec 005)
+          'GET /knowledge/collections',
+          'POST /knowledge/collections',
+          'GET /knowledge/collections/{id}',
+          'PATCH /knowledge/collections/{id}',
+          'DELETE /knowledge/collections/{id}',
+          'GET /knowledge/collections/{id}/documents',
+          'POST /knowledge/collections/{id}/documents/text',
+          'POST /knowledge/collections/{id}/documents/files',
+          'GET /knowledge/documents/{id}',
+          'DELETE /knowledge/documents/{id}',
+          'POST /knowledge/search',
+          'GET /knowledge/status',
+          'POST /knowledge/reindex',
         ].sort(),
       );
     } finally {

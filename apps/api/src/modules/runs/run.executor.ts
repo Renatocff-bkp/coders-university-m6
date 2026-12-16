@@ -14,6 +14,7 @@ import {
   type AgentRunResult,
   type AgentRunner,
 } from '../../shared/mastra/agent-runner.js';
+import { KnowledgeService } from '../knowledge/knowledge.service.js';
 import { MemoryService } from '../memory/memory.service.js';
 import { estimateCostUsd } from '../../shared/mastra/models.js';
 import { Clock } from './run.clock.js';
@@ -54,6 +55,7 @@ export class RunExecutor
     @Inject(RUNS_CONFIG) private readonly config: RunsConfig,
     private readonly clock: Clock,
     private readonly memory: MemoryService,
+    private readonly knowledge: KnowledgeService,
   ) {}
 
   /**
@@ -211,6 +213,7 @@ export class RunExecutor
           signal: controller.signal,
           onProgress,
           memory,
+          knowledge: this.knowledgeFor(execution),
           resume: execution.resume ?? undefined,
         }),
         controller.signal,
@@ -282,6 +285,17 @@ export class RunExecutor
       });
       return undefined;
     }
+  }
+
+  /**
+   * Busca na base de conhecimento presa às coleções da versão (spec 005, I3),
+   * só quando a versão habilita a tool. O modelo nunca escolhe as coleções.
+   */
+  private knowledgeFor(execution: RunExecution) {
+    if (!execution.version.tools.includes('knowledge_search')) {
+      return undefined;
+    }
+    return this.knowledge.forVersion(execution.version.knowledgeCollectionIds);
   }
 
   private success(execution: RunExecution, result: AgentRunResult): RunOutcome {

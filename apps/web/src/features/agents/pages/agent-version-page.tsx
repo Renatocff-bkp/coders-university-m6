@@ -20,6 +20,7 @@ import { isApiError } from '@/lib/api-client';
 import { formatDateTime } from '@/lib/format';
 
 import { ModelName } from '../components/model-name';
+import { CollectionList } from '../components/collection-list';
 import { ToolList } from '../components/tool-list';
 import { useAgent, useAgentVersion } from '../hooks';
 import { EXECUTION_MODE_LABELS, formatTemperature } from '../types';
@@ -103,6 +104,14 @@ export function AgentVersionPage() {
               <span className="text-muted-foreground">Ferramentas:</span>
               <ToolList tools={query.data.tools} />
             </div>
+            {query.data.knowledgeCollectionIds.length > 0 && (
+              <div className="flex flex-wrap items-center gap-2 text-sm">
+                <span className="text-muted-foreground">
+                  Coleções consultadas:
+                </span>
+                <CollectionList ids={query.data.knowledgeCollectionIds} />
+              </div>
+            )}
             <p className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm">
               <span>
                 <span className="text-muted-foreground">Modo: </span>

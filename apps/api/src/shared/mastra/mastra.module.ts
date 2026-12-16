@@ -8,7 +8,9 @@ import {
 import { AGENT_RUNNER } from './agent-runner.js';
 import { AgentFactory } from './agent.factory.js';
 import { AgentRegistry } from './agent.registry.js';
+import { EMBEDDER } from '../knowledge/knowledge-ports.js';
 import { LoopAgentRunner } from './loop-agent-runner.js';
+import { MastraEmbedder } from './mastra-embedder.js';
 import { ProviderKeys } from './provider-keys.js';
 
 /** Uma instância `Mastra` por processo, sem storage nem servidor próprios. */
@@ -26,7 +28,22 @@ export function createMastra(): Mastra {
     AgentRegistry,
     ProviderKeys,
     { provide: AGENT_RUNNER, useClass: LoopAgentRunner },
+    // Embeddings da base de conhecimento (spec 005). Modelo inválido derruba o boot.
+    {
+      provide: EMBEDDER,
+      useFactory: () =>
+        new MastraEmbedder({
+          model: process.env.KNOWLEDGE_EMBEDDING_MODEL?.trim() || undefined,
+        }),
+    },
   ],
-  exports: [Mastra, AgentFactory, AgentRegistry, ProviderKeys, AGENT_RUNNER],
+  exports: [
+    Mastra,
+    AgentFactory,
+    AgentRegistry,
+    ProviderKeys,
+    AGENT_RUNNER,
+    EMBEDDER,
+  ],
 })
 export class MastraModule {}

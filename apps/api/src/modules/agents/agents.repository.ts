@@ -59,6 +59,7 @@ export class AgentsRepository {
             objective: draft.objective,
             temperature: draft.temperature,
             executionMode: draft.executionMode,
+            knowledgeCollectionIds: draft.knowledgeCollectionIds,
           })
           .returning();
         const [config] = await tx
@@ -212,6 +213,7 @@ export class AgentsRepository {
           tools: full.tools,
           temperature: full.temperature,
           executionMode: full.executionMode,
+          knowledgeCollectionIds: full.knowledgeCollectionIds,
           createdAt: full.createdAt,
           current: full.current,
         };
@@ -306,6 +308,7 @@ export class AgentsRepository {
         objective: draft.objective,
         temperature: draft.temperature,
         executionMode: draft.executionMode,
+        knowledgeCollectionIds: draft.knowledgeCollectionIds,
       })
       .returning({ id: agentVersions.id });
     return version.id;
@@ -353,6 +356,7 @@ function toAgent(
     objective: version.objective,
     temperature: version.temperature,
     executionMode: version.executionMode,
+    knowledgeCollectionIds: version.knowledgeCollectionIds,
     currentVersionId: version.id,
     memory: { enabled: config.memoryEnabled },
     triggers: {
@@ -389,6 +393,7 @@ function toVersion(
     objective: version.objective,
     temperature: version.temperature,
     executionMode: version.executionMode,
+    knowledgeCollectionIds: version.knowledgeCollectionIds,
     createdAt: version.createdAt,
     current: version.id === currentVersionId,
   };

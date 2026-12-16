@@ -53,6 +53,9 @@ export function resolveCreate(input: CreateAgentInput): AgentDraft {
     objective: (input.objective ?? '').trim(),
     temperature: input.temperature ?? null,
     executionMode: input.executionMode ?? DEFAULT_EXECUTION_MODE,
+    knowledgeCollectionIds: normalizeCollectionIds(
+      input.knowledgeCollectionIds ?? [],
+    ),
     memory: { enabled: input.memory?.enabled ?? true },
     triggers: {
       endpoint: { enabled: input.triggers?.endpoint?.enabled ?? true },
@@ -76,13 +79,14 @@ export function mergeUpdate(
 ): AgentDraft {
   const cron = input.triggers?.cron;
   const chain = input.triggers?.agent;
+  const tools =
+    input.tools === undefined ? current.tools : normalizeToolIds(input.tools);
   return {
     name: input.name ?? current.name,
     description: input.description ?? current.description,
     instructions: input.instructions ?? current.instructions,
     model: input.model ?? current.model,
-    tools:
-      input.tools === undefined ? current.tools : normalizeToolIds(input.tools),
+    tools,
     objective:
       input.objective === undefined
         ? current.objective
@@ -90,6 +94,7 @@ export function mergeUpdate(
     temperature:
       input.temperature === undefined ? current.temperature : input.temperature,
     executionMode: input.executionMode ?? current.executionMode,
+    knowledgeCollectionIds: mergeCollectionIds(current, input, tools),
     memory: { enabled: input.memory?.enabled ?? current.memory.enabled },
     triggers: {
       endpoint: {
@@ -161,6 +166,27 @@ export function validateDraft(draft: AgentDraft): ValidationIssue[] {
     });
   }
 
+  const usesKnowledge = draft.tools.includes(KNOWLEDGE_TOOL_ID);
+  if (usesKnowledge && draft.knowledgeCollectionIds.length === 0) {
+    issues.push({
+      path: 'knowledgeCollectionIds',
+      message:
+        'escolha ao menos uma coleção quando a tool knowledge_search está habilitada',
+    });
+  }
+  if (!usesKnowledge && draft.knowledgeCollectionIds.length > 0) {
+    issues.push({
+      path: 'knowledgeCollectionIds',
+      message: 'coleções só valem com a tool knowledge_search habilitada',
+    });
+  }
+  if (draft.knowledgeCollectionIds.length > MAX_KNOWLEDGE_COLLECTIONS) {
+    issues.push({
+      path: 'knowledgeCollectionIds',
+      message: `no máximo ${MAX_KNOWLEDGE_COLLECTIONS} coleções`,
+    });
+  }
+
   if (
     draft.triggers.agent.enabled &&
     draft.triggers.agent.targetAgentId === null
@@ -182,6 +208,31 @@ export function assertValidDraft(draft: AgentDraft): void {
   }
 }
 
+export const KNOWLEDGE_TOOL_ID = 'knowledge_search';
+export const MAX_KNOWLEDGE_COLLECTIONS = 20;
+
+/** Ids únicos e ordenados (a comparação de versões depende disso). */
+export function normalizeCollectionIds(ids: readonly string[]): string[] {
+  return [...new Set(ids.map((id) => id.toLowerCase()))].sort();
+}
+
+/**
+ * Num PATCH, sem `knowledgeCollectionIds`, mantém as atuais; se a edição
+ * desliga a tool, as coleções saem junto (não sobram coleções sem tool).
+ */
+function mergeCollectionIds(
+  current: StoredAgent,
+  input: UpdateAgentInput,
+  tools: readonly string[],
+): string[] {
+  if (input.knowledgeCollectionIds !== undefined) {
+    return normalizeCollectionIds(input.knowledgeCollectionIds);
+  }
+  return tools.includes(KNOWLEDGE_TOOL_ID)
+    ? normalizeCollectionIds(current.knowledgeCollectionIds)
+    : [];
+}
+
 function normalizeExpression(expression: string | undefined) {
   return expression === undefined ? undefined : expression.trim();
 }
@@ -192,7 +243,8 @@ type VersionedFields =
   | 'tools'
   | 'objective'
   | 'temperature'
-  | 'executionMode';
+  | 'executionMode'
+  | 'knowledgeCollectionIds';
 
 /**
  * Uma edição cria nova versão quando muda o que afeta a execução: modelo,
@@ -210,7 +262,9 @@ export function createsNewVersion(
     draft.instructions.trim() !== current.instructions.trim() ||
     draft.objective.trim() !== current.objective.trim() ||
     normalizeToolIds(draft.tools).join(',') !==
-      normalizeToolIds(current.tools).join(',')
+      normalizeToolIds(current.tools).join(',') ||
+    normalizeCollectionIds(draft.knowledgeCollectionIds).join(',') !==
+      normalizeCollectionIds(current.knowledgeCollectionIds).join(',')
   );
 }
 

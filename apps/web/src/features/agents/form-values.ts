@@ -3,7 +3,7 @@
 import { browserTimeZone } from '@/lib/time-zones';
 
 import { isKnownModel } from './models';
-import { normalizeTools } from './tools';
+import { KNOWLEDGE_TOOL_ID, normalizeTools } from './tools';
 import {
   parseTemperature,
   type Agent,
@@ -30,6 +30,7 @@ export function emptyFormValues(): AgentFormValues {
     cronExpression: '',
     cronTimezone: browserTimeZone(),
     tools: [],
+    knowledgeCollectionIds: [],
     agentTriggerEnabled: false,
     agentTriggerTargetId: '',
   };
@@ -57,9 +58,16 @@ export function agentToFormValues(agent: Agent): AgentFormValues {
     cronExpression: cron.expression ?? '',
     cronTimezone: cron.timezone,
     tools: normalizeTools(agent.tools),
+    knowledgeCollectionIds: [...agent.knowledgeCollectionIds],
     agentTriggerEnabled: chain.enabled,
     agentTriggerTargetId: chain.targetAgentId ?? '',
   };
+}
+
+/** Coleções que valem: só com a tool ligada; sem repetir, em ordem estável. */
+export function collectionIdsFor(values: AgentFormValues): string[] {
+  if (!values.tools.includes(KNOWLEDGE_TOOL_ID)) return [];
+  return [...new Set(values.knowledgeCollectionIds)].sort();
 }
 
 export function toCreateRequest(values: AgentFormValues): CreateAgentRequest {
@@ -78,6 +86,9 @@ export function toCreateRequest(values: AgentFormValues): CreateAgentRequest {
       : { executionMode: values.executionMode }),
     model: values.model,
     tools: normalizeTools(values.tools),
+    ...(values.tools.includes(KNOWLEDGE_TOOL_ID)
+      ? { knowledgeCollectionIds: collectionIdsFor(values) }
+      : {}),
     // Ligada é o padrão da API: só envia quando desliga.
     ...(values.memoryEnabled ? {} : { memory: { enabled: false } }),
     triggers: {
@@ -126,6 +137,13 @@ export function toUpdateRequest(
   const tools = normalizeTools(values.tools);
   if (tools.join(',') !== normalizeTools(agent.tools).join(',')) {
     body.tools = tools;
+  }
+
+  const collections = collectionIdsFor(values);
+  if (
+    collections.join(',') !== [...agent.knowledgeCollectionIds].sort().join(',')
+  ) {
+    body.knowledgeCollectionIds = collections;
   }
 
   if (values.memoryEnabled !== agent.memory.enabled) {

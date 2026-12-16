@@ -50,11 +50,11 @@ Padrão visual e de componentes da `apps/web` (criada na spec 003). Atualize est
 | `Input`, `Textarea`     | `input.tsx`, `textarea.tsx`             | Formulário                                               |
 | `Select`                | `select.tsx`                            | Modelo                                                   |
 | `Switch`                | `switch.tsx`                            | Execução manual / agenda                                 |
-| `Popover` + `Command`   | `popover.tsx`, `command.tsx`            | Combobox de fuso horário                                 |
+| `Popover` + `Command`   | `popover.tsx`, `command.tsx`            | Combobox de fuso horário; seletor múltiplo de coleções   |
 | `Table`                 | `table.tsx`                             | Lista de agentes (≥ 640px)                               |
 | `Badge`                 | `badge.tsx`                             | Status e modos (variantes extras `success` e `info`)     |
 | `Pagination`            | `pagination.tsx`                        | Estrutura da paginação (links do router)                 |
-| `Tabs`                  | `tabs.tsx`                              | Disponível; filtro e abas do detalhe usam links          |
+| `Tabs`                  | `tabs.tsx`                              | "Arquivos" / "Colar texto" na coleção (`/rag`)           |
 | `Separator`             | `separator.tsx`                         | Divisões no detalhe e no formulário                      |
 | `AlertDialog`           | `alert-dialog.tsx`                      | Confirmar arquivamento e descarte de alterações          |
 | `Dialog`, `Sheet`       | `dialog.tsx`, `sheet.tsx`               | Diálogo "Executar", base do `Command`, sidebar no mobile |
@@ -95,6 +95,21 @@ Componentes de execução ficam em `apps/web/src/features/runs/components/` (spe
 | `runs-table`       | Tabela de execuções (≥ 640px) e lista empilhada; linha é link para a Run |
 | `run-dialog`       | Diálogo "Executar {nome}": entrada opcional, contador, Ctrl/Cmd+Enter    |
 
+Componentes da base de conhecimento ficam em `apps/web/src/features/knowledge/components/` (spec 005):
+
+| Componente                 | Faz                                                                                                  |
+| -------------------------- | ---------------------------------------------------------------------------------------------------- |
+| `collection-dialog`        | Criar/editar coleção (nome único, descrição)                                                         |
+| `delete-collection-dialog` | Confirmação que avisa quantas versões de agentes usam a coleção                                      |
+| `index-status-banner`      | Alerta de Pinecone fora do ar, chave ausente ou índice divergente, com "Reindexar"                   |
+| `file-dropzone`            | Arrastar e soltar + "Selecionar arquivos", validação local, progresso e recusados                    |
+| `paste-text-form`          | Título + texto com contador de caracteres                                                            |
+| `documents-table`          | Documentos com status, erro, filtro por status (links) e exclusão (`aria-disabled` em processamento) |
+| `document-status-badge`    | Status do documento no mapeamento abaixo                                                             |
+| `search-panel`             | "Testar busca": trechos com relevância                                                               |
+
+No formulário do agente, `collection-picker` (seletor múltiplo com `Popover` + `Command`) aparece ao ligar a tool "Base de conhecimento".
+
 Na página da execução, a **saída** usa a mesma fonte serifada de leitura das instruções; a **entrada** fica em mono sobre `muted`. Custo em USD com até 4 casas (`formatCostUsd`), duração e tokens com `tabular-nums`. A mudança de status é anunciada por uma região `aria-live="polite"`.
 
 ### Desvios do previsto
@@ -113,6 +128,8 @@ Use sempre o mesmo mapeamento de cor/variante de `Badge`:
 | `succeeded`        | sucesso (`success`)                               |
 | `failed`           | erro (`destructive`)                              |
 | `cancelled`        | neutro (`outline`)                                |
+
+Documento: `pending` (Na fila) → `secondary`; `processing` (Processando) → `info` + indicador animado; `ready` (Pronto) → `success`; `failed` (Falhou) → `destructive`.
 
 Agente `active` → `success`; `archived` → `outline`. Modos de execução (`run-modes`) não usam `Badge`: ponto + texto em cobalto (manual) e âmbar (agendado).
 

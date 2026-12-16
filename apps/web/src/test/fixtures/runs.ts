@@ -266,6 +266,7 @@ export function versionsOf(agent: Agent): AgentVersion[] {
       objective: current ? agent.objective : '',
       temperature: current ? agent.temperature : null,
       executionMode: current ? agent.executionMode : 'loop',
+      knowledgeCollectionIds: current ? [...agent.knowledgeCollectionIds] : [],
       instructions: current
         ? agent.instructions
         : `Instruções da versão ${number}: resuma os pull requests abertos em português.`,

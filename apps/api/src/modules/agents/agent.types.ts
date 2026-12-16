@@ -95,6 +95,8 @@ export interface StoredAgent {
   /** Temperatura da versão atual; nula = padrão do provedor. */
   temperature: number | null;
   executionMode: ExecutionMode;
+  /** Coleções da base de conhecimento da versão atual (spec 005). */
+  knowledgeCollectionIds: string[];
   currentVersionId: string;
   /** Memória do agente (spec 004); não versiona. */
   memory: { enabled: boolean };
@@ -120,6 +122,7 @@ export interface AgentVersion {
   objective: string;
   temperature: number | null;
   executionMode: ExecutionMode;
+  knowledgeCollectionIds: string[];
   createdAt: Date;
   current: boolean;
 }
@@ -170,6 +173,8 @@ export interface CreateAgentInput {
   /** Nula volta ao padrão do provedor. */
   temperature?: number | null;
   executionMode?: ExecutionMode;
+  /** Coleções lidas por `knowledge_search` (spec 005). */
+  knowledgeCollectionIds?: string[];
   triggers?: TriggersInput;
   memory?: { enabled?: boolean };
 }
@@ -186,6 +191,7 @@ export interface AgentDraft {
   objective: string;
   temperature: number | null;
   executionMode: ExecutionMode;
+  knowledgeCollectionIds: string[];
   triggers: DraftTriggers;
   memory: { enabled: boolean };
 }

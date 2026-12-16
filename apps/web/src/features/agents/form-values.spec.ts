@@ -26,6 +26,7 @@ const base: AgentFormValues = {
   cronExpression: '0 9 * * *',
   cronTimezone: 'America/Sao_Paulo',
   tools: [],
+  knowledgeCollectionIds: [],
   agentTriggerEnabled: false,
   agentTriggerTargetId: '',
 };

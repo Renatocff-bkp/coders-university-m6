@@ -10,6 +10,7 @@ import type {
   LoopState,
   LoopTransition,
 } from '../agent-loop/index.js';
+import type { KnowledgeSearch } from '../knowledge/knowledge-ports.js';
 
 export const AGENT_RUNNER = Symbol('AGENT_RUNNER');
 
@@ -29,6 +30,8 @@ export interface AgentRunVersion {
    * chamada ao modelo com as instruções e a entrada, sem tools.
    */
   executionMode?: 'loop' | 'single_shot';
+  /** Coleções da base de conhecimento lidas por `knowledge_search` (spec 005). */
+  knowledgeCollectionIds?: readonly string[];
 }
 
 export interface AgentRunRequest {
@@ -50,6 +53,11 @@ export interface AgentRunRequest {
    * as operações presas ao agente e à Run. Ausente: memória desligada.
    */
   memory?: AgentMemory;
+  /**
+   * Busca na base de conhecimento presa às coleções da versão (spec 005),
+   * usada pela tool `knowledge_search`. Ausente: a tool responde erro claro.
+   */
+  knowledge?: KnowledgeSearch;
 }
 
 export interface TokenUsage {
