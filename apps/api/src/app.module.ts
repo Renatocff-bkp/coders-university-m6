@@ -1,9 +1,11 @@
 import { Module } from '@nestjs/common';
 import { createObserveModule } from '@nestjs/observe';
+import { CacheInternalHttpModule } from './modules/cache/interfaces/http/internal/cache-internal-http.module.js';
 import { AgentsInternalHttpModule } from './modules/agents/interfaces/http/internal/agents-internal-http.module.js';
 import { KnowledgeInternalHttpModule } from './modules/knowledge/interfaces/http/internal/knowledge-internal-http.module.js';
 import { MemoryInternalHttpModule } from './modules/memory/interfaces/http/internal/memory-internal-http.module.js';
 import { RunsInternalHttpModule } from './modules/runs/interfaces/http/internal/runs-internal-http.module.js';
+import { CacheModule } from './shared/cache/cache.module.js';
 import { DatabaseModule } from './shared/database/database.module.js';
 import { MastraModule } from './shared/mastra/mastra.module.js';
 
@@ -20,11 +22,13 @@ export const { ObserveModule, ObserveInstrument } = createObserveModule();
       serviceId: 'api',
     }),
     DatabaseModule,
+    CacheModule,
     MastraModule,
     AgentsInternalHttpModule,
     RunsInternalHttpModule,
     MemoryInternalHttpModule,
     KnowledgeInternalHttpModule,
+    CacheInternalHttpModule,
   ],
 })
 export class AppModule {}

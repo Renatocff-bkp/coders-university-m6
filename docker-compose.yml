@@ -31,5 +31,30 @@ services:
     ports:
       - "5080-5090:5080-5090"
 
+
+  # Redis (spec 006): camada L1 do cache, só em memória (sem persistência). A
+  # API sobe sem ele e usa só a camada L2 (Postgres).
+  redis:
+    image: redis:8.2-alpine
+    container_name: coders-university-m6-redis
+    restart: unless-stopped
+    command:
+      - redis-server
+      - --save
+      - ""
+      - --appendonly
+      - "no"
+      - --maxmemory
+      - 256mb
+      - --maxmemory-policy
+      - allkeys-lru
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
 volumes:
   postgres-data:

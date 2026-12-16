@@ -11,6 +11,8 @@ import {
   type KnowledgeSearch,
   type VectorStore,
 } from '../../shared/knowledge/knowledge-ports.js';
+import { normalizeCacheText } from '../../shared/cache/cache-key.js';
+import { CACHE, type Cache } from '../../shared/cache/cache-port.js';
 import { maskSecrets } from '../../shared/security/mask-secrets.js';
 import { checkFile, MIME_TYPES } from './file-signature.js';
 import { IndexReconciler } from './index.reconciler.js';
@@ -60,6 +62,15 @@ const SEARCH_ERRORS = {
   failed: 'Falha ao consultar a base de conhecimento.',
 } as const;
 
+/** Vetor numérico com as dimensões do modelo (valor do cache válido, RF7). */
+function isVector(value: unknown, dimensions: number): value is number[] {
+  return (
+    Array.isArray(value) &&
+    value.length === dimensions &&
+    value.every((item) => typeof item === 'number' && Number.isFinite(item))
+  );
+}
+
 /** Casos de uso da base de conhecimento (spec 005). */
 @Injectable()
 export class KnowledgeService {
@@ -72,6 +83,7 @@ export class KnowledgeService {
     @Inject(EMBEDDER) private readonly embedder: Embedder,
     @Inject(VECTOR_STORE) private readonly store: VectorStore,
     @Inject(KNOWLEDGE_CONFIG) private readonly config: KnowledgeConfig,
+    @Inject(CACHE) private readonly cache: Cache,
   ) {}
 
   get limits(): Pick<
@@ -320,15 +332,37 @@ export class KnowledgeService {
     };
   }
 
+  /**
+   * Embedding da consulta pelo cache (spec 006, RF6): mesma consulta
+   * normalizada + mesmo modelo = mesmo vetor, sem chamar o provedor. Só o
+   * vetor é guardado; o texto da consulta entra apenas no hash da chave.
+   */
+  private async embedQuery(
+    query: string,
+    signal?: AbortSignal,
+  ): Promise<number[]> {
+    const { model, dimensions } = this.embedder;
+    const { value } = await this.cache.getOrSet(
+      'embedding.query',
+      [model, dimensions, normalizeCacheText(query)],
+      async () => {
+        const {
+          vectors: [vector],
+        } = await this.embedder.embed([query], signal);
+        return vector;
+      },
+      { validate: (cached) => isVector(cached, dimensions) },
+    );
+    return value;
+  }
+
   private async searchIn(
     collections: readonly CollectionRef[],
     query: string,
     topK: number,
     signal?: AbortSignal,
   ): Promise<KnowledgeHit[]> {
-    const {
-      vectors: [vector],
-    } = await this.embedder.embed([query], signal);
+    const vector = await this.embedQuery(query, signal);
     const matches = (
       await Promise.all(
         collections.map((collection) =>

@@ -38,23 +38,24 @@ Monorepo [Turborepo](https://turborepo.dev) + [Bun](https://bun.sh) workspaces c
 
 ## Stack
 
-| Camada          | Tecnologia                                                            | Situação |
-| --------------- | --------------------------------------------------------------------- | -------- |
-| Runtime / PM    | Node >= 24, Bun 1.4.5 (workspaces)                                    | existe   |
-| Orquestração    | Turborepo 2                                                           | existe   |
-| Backend         | NestJS 12 (ESM), `@nestjs/platform-express`                           | existe   |
-| Banco           | Postgres 17 (Docker Compose, porta `54322`)                           | existe   |
-| ORM             | Drizzle ORM + drizzle-kit, migrations em `/migrations`                | existe   |
-| Observabilidade | NestJS Observe (`@nestjs/observe`), opcional via `.env`               | existe   |
-| Testes          | Vitest (unitário e e2e), Supertest                                    | existe   |
-| Lint / format   | oxlint (`--type-aware`), Prettier                                     | existe   |
-| Frontend        | React 19 + Vite 8 + TypeScript, React Router 8 (data router)          | existe   |
-| UI              | Tailwind CSS 4 + shadcn/ui (ver [DESIGN_SYSTEM.md](DESIGN_SYSTEM.md)) | existe   |
-| Dados (web)     | TanStack Query 5, React Hook Form + Zod 4                             | existe   |
-| Testes (web)    | Vitest + Testing Library + MSW (jsdom); Playwright + axe (E2E)        | existe   |
-| Agentes (LLM)   | [Mastra](https://mastra.ai) (`@mastra/core`), atrás da `AgentFactory` | existe   |
-| Validação       | Zod 4 + `StandardSchemaValidationPipe`                                | existe   |
-| OpenAPI         | `@nestjs/swagger` (lê os schemas Zod via Standard Schema)             | existe   |
+| Camada          | Tecnologia                                                             | Situação |
+| --------------- | ---------------------------------------------------------------------- | -------- |
+| Runtime / PM    | Node >= 24, Bun 1.4.5 (workspaces)                                     | existe   |
+| Orquestração    | Turborepo 2                                                            | existe   |
+| Backend         | NestJS 12 (ESM), `@nestjs/platform-express`                            | existe   |
+| Banco           | Postgres 17 (Docker Compose, porta `54322`)                            | existe   |
+| ORM             | Drizzle ORM + drizzle-kit, migrations em `/migrations`                 | existe   |
+| Observabilidade | NestJS Observe (`@nestjs/observe`), opcional via `.env`                | existe   |
+| Testes          | Vitest (unitário e e2e), Supertest                                     | existe   |
+| Lint / format   | oxlint (`--type-aware`), Prettier                                      | existe   |
+| Frontend        | React 19 + Vite 8 + TypeScript, React Router 8 (data router)           | existe   |
+| UI              | Tailwind CSS 4 + shadcn/ui (ver [DESIGN_SYSTEM.md](DESIGN_SYSTEM.md))  | existe   |
+| Dados (web)     | TanStack Query 5, React Hook Form + Zod 4                              | existe   |
+| Testes (web)    | Vitest + Testing Library + MSW (jsdom); Playwright + axe (E2E)         | existe   |
+| Agentes (LLM)   | [Mastra](https://mastra.ai) (`@mastra/core`), atrás da `AgentFactory`  | existe   |
+| Validação       | Zod 4 + `StandardSchemaValidationPipe`                                 | existe   |
+| Cache           | L1 Redis 8 (`@redis/client`) + L2 Postgres (`cache_entries`), spec 006 | existe   |
+| OpenAPI         | `@nestjs/swagger` (lê os schemas Zod via Standard Schema)              | existe   |
 
 ## apps/api (NestJS)
 
@@ -65,6 +66,16 @@ apps/api/src/
 ├── app.module.ts                # módulo raiz: Observe + Database + Mastra + interfaces HTTP
 ├── internal-docs.ts             # OpenAPI da API interna em /internal/docs (fora de produção)
 ├── shared/
+│   ├── cache/                   # cache em duas camadas (spec 006), módulo global
+│   │   ├── cache-port.ts        # porta Cache (token CACHE): get/set/getOrSet/delete/clear/status
+│   │   ├── cache-namespaces.ts  # namespaces conhecidos (lista fechada): embedding.query
+│   │   ├── cache-key.ts         # sha256 do JSON canônico + normalização do texto
+│   │   ├── layered-cache.ts     # L1 → L2 → origem, repopulação, degradação, contadores
+│   │   ├── redis-cache-layer.ts # L1: prefixo + namespace, EX, SCAN+UNLINK, timeout por operação
+│   │   ├── redis-client.ts      # único arquivo que importa @redis/client
+│   │   ├── postgres-cache-layer.ts # L2: cache_entries com expires_at
+│   │   ├── in-memory-cache-layer.ts # camada falsa para testes
+│   │   └── cache.config.ts      # CACHE_* / REDIS_URL validadas no boot
 │   ├── database/
 │   │   ├── database.module.ts   # módulo global: Pool pg + instância Drizzle (tokens DATABASE / DATABASE_POOL)
 │   │   └── schema.ts            # schema Drizzle (fonte das migrations)
@@ -111,6 +122,7 @@ apps/api/src/
     │   ├── memory.rules.ts      # tamanho, mascaramento, corte das recentes, id curto
     │   ├── memory.config.ts     # AGENT_MEMORY_* validadas no boot
     │   └── interfaces/http/internal/ # GET /agents/:id/memories, DELETE /agents/:id/memories/:memoryId
+    ├── cache/                   # só interfaces/http/internal: GET /cache/status, DELETE /cache (spec 006)
     ├── knowledge/               # base de conhecimento: coleções, ingestão, busca (spec 005)
     │   ├── knowledge.module.ts  # domínio: service, repository, executor, sweeper, reconciler, config
     │   ├── knowledge.service.ts # coleções, ingestão (texto/arquivos), busca; forVersion() → porta KnowledgeSearch
@@ -135,13 +147,14 @@ Princípios:
 - **Leitura cruzada documentada**: `runs.repository` lê `agents.name` e `agent_versions` por join nas consultas (para não fazer uma query por Run) e nunca grava nas tabelas de agentes; o resto do módulo `runs` fala com agentes só pelo `AgentsService` (garantido por `runs.architecture.spec.ts`). O `RunsRepository.start` também lê `agent_configs.memory_enabled` por join (spec 004) e `agent_versions.knowledge_collection_ids` (spec 005).
 - **Memória (spec 004)**: o `RunExecutor` pede ao `MemoryService` uma porta `AgentMemory` presa ao agente e à Run (as recentes já carregadas + salvar, buscar, esquecer) e a entrega ao loop. As tools `memory_save`, `memory_search`, `memory_forget`, `note_set` e `note_remove` são do próprio loop (`shared/agent-loop/memory-tools.ts`, sem Zod), não do catálogo de tools da versão. As notas vivem no estado do loop, vão no checkpoint e são gravadas em `runs.notes` a cada transição. Memórias e notas entram na percepção dentro de blocos delimitados, como dados. O módulo `memory` não depende de `runs` (`memory.architecture.spec.ts`).
 - **Base de conhecimento (spec 005)**: um único banco vetorial, o **Pinecone Local** em Docker (`ghcr.io/pinecone-io/pinecone-local`, versão fixa), com um índice (`KNOWLEDGE_PINECONE_INDEX`, 1536 dimensões, cosseno) e **um namespace por coleção** (`kc_<uuid sem hífens>`). O Postgres é a fonte da verdade: guarda documentos, trechos e o embedding de cada trecho, então o índice pode ser reconstruído sem gerar embeddings de novo (`IndexReconciler` no boot e em `POST /knowledge/reindex`). O emulador não aceita o SDK oficial v10; o cliente é REST (`X-Pinecone-API-Version: 2025-01`) e fica só em `shared/vector-store/`. Embeddings vêm da OpenAI via model router da Mastra (`KNOWLEDGE_EMBEDDING_MODEL`). A ingestão é assíncrona como as Runs: os `POST` respondem `202` e o `IngestionExecutor` processa em memória; documentos de uma instância que caiu viram `failed` pela varredura. O `RunExecutor` entrega ao loop uma porta `KnowledgeSearch` presa às coleções da versão (`KnowledgeService.forVersion`): o modelo só escolhe a consulta, nunca as coleções. O módulo `knowledge` não depende de `agents`/`runs`/`memory` (`knowledge.architecture.spec.ts`); a leitura cruzada é `knowledge.repository` contar em `agent_versions.knowledge_collection_ids` quantas versões usam uma coleção. Testes trocam `EMBEDDER` e `VECTOR_STORE` por fakes.
+- **Cache (spec 006)**: componente genérico em `shared/cache/` atrás da porta `CACHE` (módulo global). Leitura read-through: L1 Redis (`CACHE_L1_TTL_SECONDS`, 24 h) → L2 Postgres (`cache_entries`, `CACHE_L2_TTL_SECONDS`, 30 dias) → origem; hit na L2 repopula a L1 com o menor entre o TTL dela e o tempo restante na L2. A chave é o sha256 de `[versão, namespace, ...partes]` em JSON canônico: o texto de origem nunca é gravado nem logado. Sem `REDIS_URL` só a L2 é usada; Redis fora do ar ou lento (`CACHE_REDIS_TIMEOUT_MS`) e Postgres falhando são pulados com aviso (no máximo um por minuto) e nunca derrubam a busca nem a Run. Uso atual: o embedding da consulta em `KnowledgeService.searchIn` (namespace `embedding.query`, chave = modelo + dimensões + consulta normalizada), que atende a tool `knowledge_search` e `POST /knowledge/search`. A ingestão não usa o cache. Só `shared/cache/redis-client.ts` importa `@redis/client` (`knowledge.architecture.spec.ts`). Os contadores de hits/misses são por instância.
 - **Erros do provedor** viram mensagens seguras por categoria (autenticação, limite, indisponível, timeout, outros); o detalhe técnico vai só para o log, com `sk-…` mascarado. Entradas e saídas não são logadas.
 - **Segredos** (chaves de LLM e de ferramentas) vêm de variáveis de ambiente / armazenamento cifrado e nunca são devolvidos pela API.
 
 ### API HTTP
 
 - REST com JSON, recursos no plural: `/agents`, `/agents/:id/versions`, `/runs`, `/runs/:id`, `/evaluations`.
-- A **API interna** (consumida pela `apps/web`) não tem prefixo e é a única existente; nenhum endpoint é público. Existentes: `POST/GET /agents`, `GET/PATCH/DELETE /agents/:id` (`DELETE` arquiva), `GET /agents/:id/versions[/:number]`, `POST/GET /agents/:id/runs` (`POST` responde `202`), `GET /runs/:id` (com `notes` e `memoriesSaved`), `POST /runs/:id/answers`, `GET /agents/:id/memories`, `DELETE /agents/:id/memories/:memoryId` e a base de conhecimento: `GET/POST /knowledge/collections`, `GET/PATCH/DELETE /knowledge/collections/:id`, `GET /knowledge/collections/:id/documents`, `POST /knowledge/collections/:id/documents/text` e `/files` (multipart, `202`), `GET/DELETE /knowledge/documents/:id`, `POST /knowledge/search`, `GET /knowledge/status` e `POST /knowledge/reindex` (`202`).
+- A **API interna** (consumida pela `apps/web`) não tem prefixo e é a única existente; nenhum endpoint é público. Existentes: `POST/GET /agents`, `GET/PATCH/DELETE /agents/:id` (`DELETE` arquiva), `GET /agents/:id/versions[/:number]`, `POST/GET /agents/:id/runs` (`POST` responde `202`), `GET /runs/:id` (com `notes` e `memoriesSaved`), `POST /runs/:id/answers`, `GET /agents/:id/memories`, `DELETE /agents/:id/memories/:memoryId` e a base de conhecimento: `GET/POST /knowledge/collections`, `GET/PATCH/DELETE /knowledge/collections/:id`, `GET /knowledge/collections/:id/documents`, `POST /knowledge/collections/:id/documents/text` e `/files` (multipart, `202`), `GET/DELETE /knowledge/documents/:id`, `POST /knowledge/search`, `GET /knowledge/status` e `POST /knowledge/reindex` (`202`); e o cache: `GET /cache/status` e `DELETE /cache?namespace=`.
 - O andamento de uma execução é acompanhado por polling de `GET /runs/:id` (a web consulta a cada 2 s enquanto a Run está `queued`/`running`). Server-Sent Events ou streaming ficam para quando houver necessidade.
 - Erros seguem o formato padrão de exceção do Nest (`statusCode`, `message`, `error`). Os `400` de validação trazem também `issues: [{ path, message }]`, com o caminho do campo em notação de ponto (`""` quando não há campo).
 - Validação de entrada com Standard Schema (Zod, mensagens em pt-BR) via `InternalValidationPipe` (subclasse do `StandardSchemaValidationPipe` que produz `issues`).
@@ -160,6 +173,7 @@ Princípios:
 | `runs`                  | execuções: status, origem, versão, entrada/saída, erro, tokens, `cost_usd`, datas, `notes` (jsonb); único parcial `(agent_id, scheduled_for)`                                                                           |
 | `agent_memories`        | memória de longo prazo por agente: `content` (≤ 1000), origem (`source_run_id`, `source_version_id`, set null); `content_key` e `search` (tsvector português) gerados; único `(agent_id, content_key)`, GIN em `search` |
 | `run_steps`             | passos de cada execução (`index`, tipo, texto, tokens)                                                                                                                                                                  |
+| `cache_entries`         | L2 do cache (spec 006): `namespace`, `key_hash` (sha256), `value` jsonb, `expires_at`; PK `(namespace, key_hash)`, índice `(namespace, expires_at)`; vencidas são ignoradas e apagadas ao serem lidas                   |
 
 ## apps/web (React + Vite)
 
@@ -213,6 +227,7 @@ Só crie um pacote compartilhado quando o código for de fato usado pelas duas a
 | -------------- | ------------------ | --------------------------------------------------------------------------------------------------------------------- |
 | Postgres       | `bun run infra:up` | `postgresql://postgres:postgres@127.0.0.1:54322/postgres`                                                             |
 | Pinecone Local | `bun run infra:up` | controle `http://localhost:5080`, índices em 5081–5090 (em memória: reiniciar o container apaga os vetores; reindexe) |
+| Redis          | `bun run infra:up` | `redis://localhost:6379` (L1 do cache; sem persistência, 256 MB com `allkeys-lru`)                                    |
 | API            | `bun run dev:api`  | `http://localhost:8080`                                                                                               |
 | Web            | `bun run dev:web`  | `http://localhost:5173` (proxy `/api` → API)                                                                          |
 
@@ -245,6 +260,11 @@ Definidas em `.env` na raiz (copiar de `.env.example`). Nunca commite `.env`. A 
 | `KNOWLEDGE_MAX_CONCURRENCY`                         | api | documentos processados ao mesmo tempo (2)              |
 | `KNOWLEDGE_STALE_AFTER_MS`                          | api | documento sem pulso vira `failed` (120000)             |
 | `KNOWLEDGE_SEARCH_TOP_K`                            | api | trechos por busca (5)                                  |
+| `CACHE_ENABLED`                                     | api | liga o cache (`true`)                                  |
+| `REDIS_URL`                                         | api | Redis da L1 (vazio = só Postgres)                      |
+| `CACHE_KEY_PREFIX`                                  | api | prefixo das chaves no Redis (`cu6:`)                   |
+| `CACHE_L1_TTL_SECONDS` / `CACHE_L2_TTL_SECONDS`     | api | validade no Redis / Postgres (86400 / 2592000)         |
+| `CACHE_REDIS_TIMEOUT_MS`                            | api | tempo máximo de uma operação no Redis (200)            |
 | `VITE_API_URL`                                      | web | URL base da API (padrão `/api`)                        |
 
 As chaves de LLM são lidas pela Mastra (model router) só na chamada ao modelo. A API sobe sem elas: o agente aparece com `runnable.reason = provider_key_missing`, o `POST` manual responde `422` e o disparo de cron grava a Run já `failed`.

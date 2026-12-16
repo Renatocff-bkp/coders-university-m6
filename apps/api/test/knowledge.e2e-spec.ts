@@ -183,7 +183,9 @@ describe('Base de conhecimento (e2e)', () => {
   });
 
   beforeEach(async () => {
-    await db.execute(sql`TRUNCATE agents, knowledge_collections CASCADE`);
+    await db.execute(
+      sql`TRUNCATE agents, knowledge_collections, cache_entries CASCADE`,
+    );
     useProviderKeys();
     store.clear();
     store.available = true;
