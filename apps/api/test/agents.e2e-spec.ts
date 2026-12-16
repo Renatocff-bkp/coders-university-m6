@@ -90,6 +90,7 @@ describe('Agents (e2e)', () => {
         objective: '',
         temperature: null,
         executionMode: 'loop',
+        knowledgeCollectionIds: [],
         memory: { enabled: true },
         runnable: { manual: true, reason: null },
         triggers: { ...validPayload.triggers, agent: noAgentTrigger },
@@ -366,6 +367,7 @@ describe('Agents (e2e)', () => {
         objective: '',
         temperature: null,
         executionMode: 'loop',
+        knowledgeCollectionIds: [],
         memory: { enabled: true },
         triggers: {
           endpoint: { enabled: true },

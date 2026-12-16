@@ -6,6 +6,7 @@ import {
   type RuntimeAgent,
 } from '../../shared/mastra/agent.registry.js';
 import { ProviderKeys } from '../../shared/mastra/provider-keys.js';
+import { KnowledgeService } from '../knowledge/knowledge.service.js';
 
 import {
   AgentArchivedError,
@@ -53,6 +54,7 @@ export class AgentsService implements OnModuleDestroy {
     private readonly repository: AgentsRepository,
     private readonly registry: AgentRegistry,
     private readonly providerKeys: ProviderKeys,
+    private readonly knowledge: KnowledgeService,
   ) {}
 
   onModuleDestroy(): void {
@@ -63,6 +65,7 @@ export class AgentsService implements OnModuleDestroy {
     const draft = resolveCreate(input);
     assertValidDraft(draft);
     await this.assertValidTarget(draft);
+    await this.assertValidCollections(draft);
     const created = await this.repository.create(draft);
     this.changes.next({ agentId: created.id, kind: 'created' });
     return this.withRunnable(created);
@@ -97,6 +100,7 @@ export class AgentsService implements OnModuleDestroy {
     const draft = mergeUpdate(current, input);
     assertValidDraft(draft);
     await this.assertValidTarget(draft, current);
+    await this.assertValidCollections(draft, current);
 
     const updated = await this.repository.update(id, draft);
     if (!updated) {
@@ -199,6 +203,32 @@ export class AgentsService implements OnModuleDestroy {
     if (!target || target.status !== 'active') {
       throw new AgentValidationError([
         { path, message: 'escolha um agente ativo para disparar' },
+      ]);
+    }
+  }
+
+  /**
+   * As coleções novas da versão precisam existir (spec 005, RF21). As que já
+   * estavam na versão atual não são reconferidas: excluir uma coleção depois
+   * não trava edições não relacionadas (a tool ignora as que sumiram).
+   */
+  private async assertValidCollections(
+    draft: AgentDraft,
+    current?: StoredAgent,
+  ): Promise<void> {
+    const known = new Set(current?.knowledgeCollectionIds ?? []);
+    const added = draft.knowledgeCollectionIds.filter((id) => !known.has(id));
+    if (added.length === 0) {
+      return;
+    }
+    const existing = new Set(await this.knowledge.existingCollectionIds(added));
+    const missing = added.filter((id) => !existing.has(id));
+    if (missing.length > 0) {
+      throw new AgentValidationError([
+        {
+          path: 'knowledgeCollectionIds',
+          message: `coleção não encontrada: ${missing.join(', ')}`,
+        },
       ]);
     }
   }

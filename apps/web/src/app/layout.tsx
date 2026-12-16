@@ -1,4 +1,4 @@
-import { BotIcon } from 'lucide-react';
+import { BotIcon, LibraryIcon } from 'lucide-react';
 import { Fragment, useState } from 'react';
 import { Link, NavLink, Outlet, useLocation } from 'react-router';
 
@@ -30,7 +30,10 @@ import {
 import { BreadcrumbsProvider, useCurrentBreadcrumbs } from './breadcrumbs';
 import { ThemeToggle } from './theme-toggle';
 
-const NAV_ITEMS = [{ to: '/agents', label: 'Agentes', icon: BotIcon }];
+const NAV_ITEMS = [
+  { to: '/agents', label: 'Agentes', icon: BotIcon },
+  { to: '/rag', label: 'Base de conhecimento', icon: LibraryIcon },
+];
 
 /** Abaixo de 1024px a sidebar começa recolhida em ícones. */
 function initialSidebarOpen() {

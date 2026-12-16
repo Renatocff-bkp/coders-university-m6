@@ -55,7 +55,8 @@ export const createAgentSchema = z
       .max(AGENT_TOOL_IDS.length * 2)
       .optional()
       .meta({
-        description: 'Tools habilitadas (cursor, shell, google_search)',
+        description:
+          'Tools habilitadas (cursor, shell, google_search, knowledge_search)',
         example: ['google_search'],
       }),
     objective: z.string().trim().max(2_000).optional().meta({
@@ -79,6 +80,10 @@ export const createAgentSchema = z
     executionMode: z.enum(EXECUTION_MODES).optional().meta({
       description:
         'loop (padrão): Perceber → Raciocinar → Agir → Observar, com tools e perguntas. single_shot: uma chamada ao modelo, sem tools',
+    }),
+    knowledgeCollectionIds: z.array(z.uuid()).max(40).optional().meta({
+      description:
+        'Coleções da base de conhecimento lidas pela tool knowledge_search (obrigatórias com ela, 1 a 20). Mudar cria versão',
     }),
     triggers: triggersSchema.optional(),
     memory: z

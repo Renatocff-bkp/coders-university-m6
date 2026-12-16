@@ -9,6 +9,7 @@ import type { AgentChange, StoredAgent } from './agent.types.js';
 import type { AgentsRepository } from './agents.repository.js';
 import type { AgentRegistry } from '../../shared/mastra/agent.registry.js';
 import type { ProviderKeys } from '../../shared/mastra/provider-keys.js';
+import type { KnowledgeService } from '../knowledge/knowledge.service.js';
 import { AgentsService } from './agents.service.js';
 
 const draftTriggers = {
@@ -29,6 +30,7 @@ const agent: StoredAgent = {
   objective: '',
   temperature: null,
   executionMode: 'loop',
+  knowledgeCollectionIds: [],
   currentVersionId: '11111111-1111-4111-8111-111111111111',
   memory: { enabled: true },
   triggers: {
@@ -56,14 +58,18 @@ function setup() {
     evictAgent: vi.fn(),
   };
   const providerKeys = { has: vi.fn(() => true) };
+  const knowledge = {
+    existingCollectionIds: vi.fn(async (ids: string[]) => ids),
+  };
   const service = new AgentsService(
     repository as unknown as AgentsRepository,
     registry as unknown as AgentRegistry,
     providerKeys as unknown as ProviderKeys,
+    knowledge as unknown as KnowledgeService,
   );
   const changes: AgentChange[] = [];
   service.changes$.subscribe((change) => changes.push(change));
-  return { repository, registry, providerKeys, service, changes };
+  return { repository, registry, providerKeys, knowledge, service, changes };
 }
 
 describe('AgentsService', () => {
@@ -163,6 +169,7 @@ describe('AgentsService', () => {
         objective: '',
         temperature: null,
         executionMode: 'loop',
+        knowledgeCollectionIds: [],
         memory: { enabled: true },
         triggers: draftTriggers,
       });
@@ -360,5 +367,23 @@ describe('AgentsService – trigger Agent', () => {
       triggers: { agent: { enabled: true, targetAgentId: targetId } },
     });
     expect(repository.create).toHaveBeenCalled();
+  });
+});
+
+describe('AgentsService — coleções da base de conhecimento (spec 005)', () => {
+  it('recusa coleção que não existe', async () => {
+    const { knowledge, service } = setup();
+    knowledge.existingCollectionIds.mockResolvedValue([]);
+    await expect(
+      service.create({
+        name: 'Com base',
+        instructions: 'x',
+        model: 'anthropic/claude-sonnet-5-5',
+        tools: ['knowledge_search'],
+        knowledgeCollectionIds: ['aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'],
+      }),
+    ).rejects.toMatchObject({
+      issues: [expect.objectContaining({ path: 'knowledgeCollectionIds' })],
+    });
   });
 });

@@ -1,7 +1,7 @@
 import { z } from 'zod';
 
 import type { ToolBox, ToolOutcome, ToolSpec } from '../../agent-loop/index.js';
-import { buildAgentTools } from './agent-tools.js';
+import { buildAgentTools, type ToolPorts } from './agent-tools.js';
 import type { ToolEnv } from './tool-catalog.js';
 
 /** O mínimo de uma tool que o loop usa. */
@@ -25,9 +25,16 @@ export class AgentToolBox implements ToolBox {
     this.tools = new Map(Object.entries(tools));
   }
 
-  static fromIds(ids: readonly string[], env?: ToolEnv): AgentToolBox {
+  static fromIds(
+    ids: readonly string[],
+    env?: ToolEnv,
+    ports?: ToolPorts,
+  ): AgentToolBox {
     return new AgentToolBox(
-      buildAgentTools(ids, env) as unknown as Record<string, ExecutableTool>,
+      buildAgentTools(ids, env, ports) as unknown as Record<
+        string,
+        ExecutableTool
+      >,
     );
   }
 

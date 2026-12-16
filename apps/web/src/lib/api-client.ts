@@ -2,6 +2,8 @@
 
 const API_URL = (import.meta.env.VITE_API_URL || '/api').replace(/\/$/, '');
 const REQUEST_TIMEOUT_MS = 15_000;
+/** Envio de arquivos (até 20 × 25 MB) pode levar minutos. */
+const UPLOAD_TIMEOUT_MS = 5 * 60_000;
 
 export interface FieldError {
   /** Caminho do campo em notação de ponto (`""` quando não há campo). */
@@ -16,12 +18,23 @@ export interface FieldError {
 export class ApiError extends Error {
   readonly status: number;
   readonly fieldErrors?: FieldError[];
+  /** Código de erro de domínio, quando a API manda (ex.: `duplicate`). */
+  readonly code?: string;
+  /** Corpo do erro, para campos extras (ex.: `documentId`). */
+  readonly body?: Record<string, unknown>;
 
-  constructor(status: number, message: string, fieldErrors?: FieldError[]) {
+  constructor(
+    status: number,
+    message: string,
+    fieldErrors?: FieldError[],
+    extra: { code?: string; body?: Record<string, unknown> } = {},
+  ) {
     super(message);
     this.name = 'ApiError';
     this.status = status;
     this.fieldErrors = fieldErrors;
+    this.code = extra.code;
+    this.body = extra.body;
   }
 
   get isNetworkError(): boolean {
@@ -91,6 +104,8 @@ function buildUrl(
 interface ErrorBody {
   message?: unknown;
   issues?: unknown;
+  code?: unknown;
+  [key: string]: unknown;
 }
 
 async function toApiError(response: Response): Promise<ApiError> {
@@ -100,11 +115,67 @@ async function toApiError(response: Response): Promise<ApiError> {
   } catch {
     body = undefined;
   }
+  return errorFromBody(response.status, body);
+}
+
+function errorFromBody(status: number, body: ErrorBody | undefined): ApiError {
   return new ApiError(
-    response.status,
-    readMessage(body?.message) ?? defaultMessage(response.status),
+    status,
+    readMessage(body?.message) ?? defaultMessage(status),
     readIssues(body?.issues),
+    {
+      code: typeof body?.code === 'string' ? body.code : undefined,
+      body: body && typeof body === 'object' ? body : undefined,
+    },
   );
+}
+
+/**
+ * Envia `FormData` com progresso (0–1). Usa XHR porque o `fetch` não informa
+ * o progresso do envio. Mesmo contrato de erros de `apiRequest`.
+ */
+export function apiUpload<T>(
+  path: string,
+  form: FormData,
+  {
+    onProgress,
+    signal,
+  }: { onProgress?: (fraction: number) => void; signal?: AbortSignal } = {},
+): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open('POST', buildUrl(path));
+    xhr.setRequestHeader('Accept', 'application/json');
+    xhr.timeout = UPLOAD_TIMEOUT_MS;
+    xhr.upload.onprogress = (event) => {
+      if (event.lengthComputable && event.total > 0) {
+        onProgress?.(event.loaded / event.total);
+      }
+    };
+    xhr.onload = () => {
+      let body: unknown;
+      try {
+        body = xhr.responseText ? JSON.parse(xhr.responseText) : undefined;
+      } catch {
+        body = undefined;
+      }
+      if (xhr.status >= 200 && xhr.status < 300) {
+        resolve(body as T);
+      } else {
+        reject(errorFromBody(xhr.status, body as ErrorBody | undefined));
+      }
+    };
+    const fail = () =>
+      reject(new ApiError(0, 'Não foi possível conectar à API.'));
+    xhr.onerror = fail;
+    xhr.ontimeout = fail;
+    xhr.onabort = () =>
+      reject(
+        signal?.reason ?? new DOMException('Envio cancelado', 'AbortError'),
+      );
+    signal?.addEventListener('abort', () => xhr.abort(), { once: true });
+    xhr.send(form);
+  });
 }
 
 function readMessage(message: unknown): string | undefined {

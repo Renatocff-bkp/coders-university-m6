@@ -23,6 +23,9 @@ export const agentResponseSchema = z
       .nullable()
       .meta({ description: 'Temperatura (0 a 2); nula = padrão do provedor' }),
     executionMode: z.enum(EXECUTION_MODES),
+    knowledgeCollectionIds: z.array(z.uuid()).meta({
+      description: 'Coleções lidas pela tool knowledge_search (spec 005)',
+    }),
     runnable: z
       .object({
         manual: z.boolean(),
@@ -76,6 +79,7 @@ export const agentVersionSummarySchema = z
     tools: z.array(z.string()),
     temperature: z.number().nullable(),
     executionMode: z.enum(EXECUTION_MODES),
+    knowledgeCollectionIds: z.array(z.uuid()),
     createdAt: z.iso.datetime(),
     current: z.boolean(),
   })

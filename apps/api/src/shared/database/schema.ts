@@ -11,6 +11,7 @@ import {
   numeric,
   pgEnum,
   pgTable,
+  real,
   text,
   timestamp,
   uniqueIndex,
@@ -131,11 +132,24 @@ export const agentVersions = pgTable(
       mode: 'number',
     }),
     executionMode: executionMode('execution_mode').notNull().default('loop'),
+    /**
+     * Coleções da base de conhecimento lidas pela tool `knowledge_search`
+     * (spec 005). Sem FK (array): coleções excluídas são ignoradas na Run.
+     */
+    knowledgeCollectionIds: uuid('knowledge_collection_ids')
+      .array()
+      .notNull()
+      .default(sql`'{}'::uuid[]`),
     createdAt: timestamp('created_at', { withTimezone: true })
       .notNull()
       .defaultNow(),
   },
   (table) => [
+    // Conta as versões que usam uma coleção (exclusão de coleção, spec 005).
+    index('agent_versions_knowledge_collection_ids_idx').using(
+      'gin',
+      table.knowledgeCollectionIds,
+    ),
     // Também serve de índice da FK e da listagem (number desc).
     uniqueIndex('agent_versions_agent_id_number_unique').on(
       table.agentId,
@@ -422,6 +436,113 @@ export const agentMemories = pgTable(
   ],
 );
 
+// Base de conhecimento (spec 005). O Postgres é a fonte da verdade; o Pinecone
+// é um índice derivado, reconstruído a partir de `knowledge_chunks.embedding`.
+
+export const knowledgeSourceType = pgEnum('knowledge_source_type', [
+  'text',
+  'file',
+]);
+export const knowledgeDocumentStatus = pgEnum('knowledge_document_status', [
+  'pending',
+  'processing',
+  'ready',
+  'failed',
+]);
+
+export const knowledgeCollections = pgTable(
+  'knowledge_collections',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    name: text('name').notNull(),
+    description: text('description').notNull().default(''),
+    /** Namespace no índice do Pinecone; imutável. */
+    namespace: text('namespace').notNull(),
+    ...timestamps,
+  },
+  (table) => [
+    uniqueIndex('knowledge_collections_name_unique').on(
+      sql`lower(${table.name})`,
+    ),
+    uniqueIndex('knowledge_collections_namespace_unique').on(table.namespace),
+    check(
+      'knowledge_collections_name_length',
+      sql`char_length(${table.name}) BETWEEN 1 AND 80`,
+    ),
+    check(
+      'knowledge_collections_description_length',
+      sql`char_length(${table.description}) <= 500`,
+    ),
+  ],
+);
+
+export const knowledgeDocuments = pgTable(
+  'knowledge_documents',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    collectionId: uuid('collection_id')
+      .notNull()
+      .references(() => knowledgeCollections.id, { onDelete: 'cascade' }),
+    title: text('title').notNull(),
+    sourceType: knowledgeSourceType('source_type').notNull(),
+    fileName: text('file_name'),
+    mimeType: text('mime_type'),
+    sizeBytes: integer('size_bytes').notNull(),
+    status: knowledgeDocumentStatus('status').notNull().default('pending'),
+    error: text('error'),
+    /** SHA-256 do texto normalizado; nulo até ser calculado. */
+    contentHash: text('content_hash'),
+    charCount: integer('char_count'),
+    chunkCount: integer('chunk_count'),
+    embeddingTokens: integer('embedding_tokens'),
+    ...timestamps,
+    processedAt: timestamp('processed_at', { withTimezone: true }),
+  },
+  (table) => [
+    index('knowledge_documents_collection_id_created_at_idx').on(
+      table.collectionId,
+      table.createdAt.desc(),
+      table.id.desc(),
+    ),
+    uniqueIndex('knowledge_documents_collection_id_content_hash_unique')
+      .on(table.collectionId, table.contentHash)
+      .where(sql`${table.contentHash} IS NOT NULL`),
+    // Varredura de órfãos: só os documentos em andamento.
+    index('knowledge_documents_active_updated_at_idx')
+      .on(table.updatedAt)
+      .where(sql`${table.status} IN ('pending', 'processing')`),
+    check(
+      'knowledge_documents_title_length',
+      sql`char_length(${table.title}) BETWEEN 1 AND 200`,
+    ),
+  ],
+);
+
+export const knowledgeChunks = pgTable(
+  'knowledge_chunks',
+  {
+    /** Também é o id do vetor no Pinecone. */
+    id: uuid('id').primaryKey().defaultRandom(),
+    documentId: uuid('document_id')
+      .notNull()
+      .references(() => knowledgeDocuments.id, { onDelete: 'cascade' }),
+    chunkIndex: integer('chunk_index').notNull(),
+    content: text('content').notNull(),
+    /** Vetor guardado para reindexar sem gerar embeddings de novo. */
+    embedding: real('embedding').array().notNull(),
+    embeddingModel: text('embedding_model').notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    uniqueIndex('knowledge_chunks_document_id_chunk_index_unique').on(
+      table.documentId,
+      table.chunkIndex,
+    ),
+  ],
+);
+
 export type AgentRow = typeof agents.$inferSelect;
 export type AgentConfigRow = typeof agentConfigs.$inferSelect;
 export type AgentVersionRow = typeof agentVersions.$inferSelect;
@@ -430,3 +551,6 @@ export type RunStepRow = typeof runSteps.$inferSelect;
 export type RunTransitionRow = typeof runTransitions.$inferSelect;
 export type RunQuestionRow = typeof runQuestions.$inferSelect;
 export type AgentMemoryRow = typeof agentMemories.$inferSelect;
+export type KnowledgeCollectionRow = typeof knowledgeCollections.$inferSelect;
+export type KnowledgeDocumentRow = typeof knowledgeDocuments.$inferSelect;
+export type KnowledgeChunkRow = typeof knowledgeChunks.$inferSelect;

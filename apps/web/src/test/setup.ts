@@ -4,7 +4,11 @@ import { cleanup } from '@testing-library/react';
 import { toast } from 'sonner';
 import { afterAll, afterEach, beforeAll } from 'vitest';
 
+import { FetchBackedXhr } from './fetch-xhr';
 import { server } from './msw/server';
+
+// O XHR do jsdom não passa pelo MSW; os uploads (`apiUpload`) usam este.
+globalThis.XMLHttpRequest = FetchBackedXhr as unknown as typeof XMLHttpRequest;
 
 // APIs que o jsdom não implementa e que o Radix usa.
 class ResizeObserverStub {

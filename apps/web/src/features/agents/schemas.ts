@@ -3,7 +3,11 @@
 import { z } from 'zod';
 
 import { MODEL_IDS } from './models';
-import { TOOL_IDS } from './tools';
+import {
+  KNOWLEDGE_TOOL_ID,
+  MAX_KNOWLEDGE_COLLECTIONS,
+  TOOL_IDS,
+} from './tools';
 import {
   DESCRIPTION_MAX,
   INSTRUCTIONS_MAX,
@@ -71,10 +75,24 @@ export function createAgentFormSchema(
       cronExpression: z.string(),
       cronTimezone: z.string(),
       tools: z.array(z.enum(TOOL_IDS, { error: 'Ferramenta desconhecida.' })),
+      knowledgeCollectionIds: z.array(z.string()),
       agentTriggerEnabled: z.boolean(),
       agentTriggerTargetId: z.string(),
     })
     .superRefine((values, ctx) => {
+      if (values.tools.includes(KNOWLEDGE_TOOL_ID)) {
+        const count = values.knowledgeCollectionIds.length;
+        if (count === 0 || count > MAX_KNOWLEDGE_COLLECTIONS) {
+          ctx.addIssue({
+            code: 'custom',
+            path: ['knowledgeCollectionIds'],
+            message:
+              count === 0
+                ? 'Escolha ao menos uma coleção para a base de conhecimento.'
+                : `Escolha no máximo ${MAX_KNOWLEDGE_COLLECTIONS} coleções.`,
+          });
+        }
+      }
       if (values.cronEnabled) {
         const expression = values.cronExpression.trim();
         const result =

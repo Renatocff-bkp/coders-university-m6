@@ -44,6 +44,7 @@ export function makeAgent(overrides: Partial<Agent> = {}): Agent {
     },
     currentVersion: 1,
     tools: [],
+    knowledgeCollectionIds: [],
     runnable: { manual: true, reason: null },
     memory: { enabled: true },
     createdAt: BASE_DATE,

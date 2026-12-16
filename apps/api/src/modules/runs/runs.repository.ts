@@ -178,6 +178,7 @@ export class RunsRepository {
         objective: row.version.objective,
         temperature: row.version.temperature,
         executionMode: row.version.executionMode,
+        knowledgeCollectionIds: row.version.knowledgeCollectionIds,
       },
       chainDepth: row.run.chainDepth,
       startedAt: row.run.startedAt ?? now,

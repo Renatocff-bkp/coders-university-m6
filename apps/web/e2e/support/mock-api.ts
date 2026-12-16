@@ -2,6 +2,7 @@ import type { Page, Request, Route } from '@playwright/test';
 
 import type { Agent } from '../../src/features/agents/types';
 import { MockAgentsDb, type MockResponse } from '../../src/test/mock-api';
+import { parseMultipartFiles } from '../../src/test/multipart';
 
 export interface RecordedRequest {
   method: string;
@@ -25,9 +26,7 @@ export async function mockApi(page: Page, agents?: Agent[]) {
     const request = route.request();
     const url = new URL(request.url());
     const path = url.pathname.replace(/^\/api/, '');
-    const body = request.postData()
-      ? (JSON.parse(request.postData() ?? '') as unknown)
-      : undefined;
+    const body = readBody(request);
     requests.push({ method: request.method(), path, body });
 
     if (offline) {
@@ -63,6 +62,19 @@ export async function mockApi(page: Page, agents?: Agent[]) {
       offline = value;
     },
   };
+}
+
+/** JSON, ou `{ files }` (nome e tamanho) num envio multipart. */
+function readBody(request: Request): unknown {
+  const type = request.headers()['content-type'] ?? '';
+  if (type.startsWith('multipart/form-data')) {
+    const buffer = request.postDataBuffer();
+    return {
+      files: parseMultipartFiles(type, buffer ? buffer.toString('latin1') : ''),
+    };
+  }
+  const data = request.postData();
+  return data ? (JSON.parse(data) as unknown) : undefined;
 }
 
 async function fulfill(route: Route, response: MockResponse) {

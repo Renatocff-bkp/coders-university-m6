@@ -86,6 +86,29 @@ export const routes: RouteObject[] = [
         ],
       },
       {
+        path: 'rag',
+        children: [
+          {
+            index: true,
+            lazy: async () => {
+              const { CollectionsPage } =
+                await import('@/features/knowledge/pages/collections-page');
+              return { Component: CollectionsPage };
+            },
+            HydrateFallback: PageFallback,
+          },
+          {
+            path: ':collectionId',
+            lazy: async () => {
+              const { CollectionPage } =
+                await import('@/features/knowledge/pages/collection-page');
+              return { Component: CollectionPage };
+            },
+            HydrateFallback: PageFallback,
+          },
+        ],
+      },
+      {
         path: 'runs/:id',
         lazy: async () => {
           const { RunPage } = await import('@/features/runs/pages/run-page');

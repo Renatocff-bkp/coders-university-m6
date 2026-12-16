@@ -11,3 +11,6 @@
 *.webp binary
 *.woff binary
 *.woff2 binary
+*.pdf binary
+*.doc binary
+*.docx binary

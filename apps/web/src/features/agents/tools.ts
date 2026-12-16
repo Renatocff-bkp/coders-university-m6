@@ -25,6 +25,12 @@ export const TOOLS = [
     label: 'Busca no Google',
     description: 'Pesquisa na internet e devolve os primeiros resultados.',
   },
+  {
+    id: 'knowledge_search',
+    label: 'Base de conhecimento',
+    description:
+      'Busca trechos nos documentos das coleções escolhidas abaixo (página Base de conhecimento).',
+  },
 ] as const satisfies readonly ToolOption[];
 
 export type ToolId = (typeof TOOLS)[number]['id'];
@@ -42,6 +48,9 @@ export function findTool(id: string): ToolOption | undefined {
 export function isKnownTool(id: string): id is ToolId {
   return byId.has(id);
 }
+
+export const KNOWLEDGE_TOOL_ID = 'knowledge_search';
+export const MAX_KNOWLEDGE_COLLECTIONS = 20;
 
 /** Ids conhecidos, sem repetir, na ordem do catálogo (como a API grava). */
 export function normalizeTools(ids: readonly string[]): ToolId[] {

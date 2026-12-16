@@ -9,6 +9,7 @@ import {
   manualAgent,
   scheduledAgent,
 } from '../../../test/fixtures/agents';
+import { HR_COLLECTION_ID } from '../../../test/fixtures/knowledge';
 import { db } from '../../../test/msw/handlers';
 import { server } from '../../../test/msw/server';
 import { renderApp } from '../../../test/render';
@@ -438,6 +439,43 @@ describe('formulário de agente', () => {
         triggers: {
           agent: { enabled: true, targetAgentId: manualAgent.id },
         },
+      });
+    });
+
+    it('base de conhecimento exige coleção e envia as escolhidas (spec 005)', async () => {
+      const bodies = captureBodies('post');
+      const { user } = renderApp('/agents/new');
+      await fillValidCreate(user, 'Atendente');
+
+      await user.click(
+        screen.getByRole('switch', { name: 'Base de conhecimento' }),
+      );
+      await user.click(screen.getByRole('button', { name: 'Criar agente' }));
+      expect(
+        await screen.findByText(
+          'Escolha ao menos uma coleção para a base de conhecimento.',
+        ),
+      ).toBeInTheDocument();
+      expect(bodies).toHaveLength(0);
+
+      await user.click(
+        screen.getByRole('combobox', { name: 'Coleções consultadas' }),
+      );
+      await user.click(
+        await screen.findByRole('option', { name: /Políticas de RH/ }),
+      );
+      await user.keyboard('{Escape}');
+      expect(
+        within(
+          screen.getByRole('list', { name: 'Coleções escolhidas' }),
+        ).getByText('Políticas de RH'),
+      ).toBeInTheDocument();
+      await user.click(screen.getByRole('button', { name: 'Criar agente' }));
+
+      expect(await screen.findByText('Agente criado')).toBeInTheDocument();
+      expect(bodies[0]).toMatchObject({
+        tools: ['knowledge_search'],
+        knowledgeCollectionIds: [HR_COLLECTION_ID],
       });
     });
 

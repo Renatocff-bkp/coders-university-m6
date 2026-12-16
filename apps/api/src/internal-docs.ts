@@ -2,6 +2,7 @@ import type { INestApplication } from '@nestjs/common';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 
 import { AgentsInternalHttpModule } from './modules/agents/interfaces/http/internal/agents-internal-http.module.js';
+import { KnowledgeInternalHttpModule } from './modules/knowledge/interfaces/http/internal/knowledge-internal-http.module.js';
 import { MemoryInternalHttpModule } from './modules/memory/interfaces/http/internal/memory-internal-http.module.js';
 import { RunsInternalHttpModule } from './modules/runs/interfaces/http/internal/runs-internal-http.module.js';
 
@@ -27,6 +28,7 @@ export function setupInternalDocs(app: INestApplication): void {
       AgentsInternalHttpModule,
       RunsInternalHttpModule,
       MemoryInternalHttpModule,
+      KnowledgeInternalHttpModule,
     ],
   });
   SwaggerModule.setup(INTERNAL_DOCS_PATH, app, document);

@@ -204,6 +204,8 @@ export interface RunExecution {
     objective: string;
     temperature: number | null;
     executionMode: 'loop' | 'single_shot';
+    /** Coleções lidas por `knowledge_search` (spec 005). */
+    knowledgeCollectionIds: string[];
   };
   chainDepth: number;
   startedAt: Date;

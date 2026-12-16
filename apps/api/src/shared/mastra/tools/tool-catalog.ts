@@ -2,7 +2,12 @@
 // fábrica dela em `agent-tools.ts` e registrar o id aqui (e no espelho do web,
 // apps/web/src/features/agents/tools.ts).
 
-export const AGENT_TOOL_IDS = ['cursor', 'shell', 'google_search'] as const;
+export const AGENT_TOOL_IDS = [
+  'cursor',
+  'shell',
+  'google_search',
+  'knowledge_search',
+] as const;
 export type AgentToolId = (typeof AGENT_TOOL_IDS)[number];
 
 const toolIds: ReadonlySet<string> = new Set(AGENT_TOOL_IDS);

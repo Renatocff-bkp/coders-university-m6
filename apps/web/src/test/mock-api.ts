@@ -31,6 +31,7 @@ import {
   versionsOf,
 } from './fixtures/runs';
 import { defaultMemories } from './fixtures/memories';
+import { MockKnowledgeDb } from './mock-knowledge';
 
 export interface MockRequest {
   method: string;
@@ -64,6 +65,8 @@ export class MockAgentsDb {
   nextRunOutcome: 'succeeded' | 'failed' = 'succeeded';
   /** `true` para segurar as execuções em `queued` (sem avançar nos GETs). */
   holdRuns = false;
+  /** Base de conhecimento simulada (spec 005). */
+  readonly knowledge = new MockKnowledgeDb();
   private created = 0;
 
   constructor(
@@ -88,6 +91,7 @@ export class MockAgentsDb {
     this.providerKeys = { ...ALL_PROVIDER_KEYS };
     this.nextRunOutcome = 'succeeded';
     this.holdRuns = false;
+    this.knowledge.reset();
     this.created = 0;
     this.answers.clear();
   }
@@ -102,6 +106,9 @@ export class MockAgentsDb {
 
   handle(request: MockRequest): MockResponse {
     const { method, path } = request;
+    if (path.startsWith('/knowledge/')) {
+      return this.knowledge.handle(method, path, request.query, request.body);
+    }
     const answersMatch = /^\/runs\/([^/]+)\/answers\/?$/.exec(path);
     if (answersMatch && method === 'POST') {
       return this.answerRun(decodeURIComponent(answersMatch[1]), request.body);
@@ -477,6 +484,7 @@ export class MockAgentsDb {
       model: body.model,
       currentVersion: 1,
       tools: [...(body.tools ?? [])],
+      knowledgeCollectionIds: [...(body.knowledgeCollectionIds ?? [])].sort(),
       runnable: { manual: true, reason: null },
       memory: { enabled: body.memory?.enabled ?? true },
       triggers: {
@@ -509,6 +517,12 @@ export class MockAgentsDb {
     const instructions = body.instructions ?? agent.instructions;
     const model = body.model ?? agent.model;
     const tools = body.tools ?? agent.tools;
+    const knowledgeCollectionIds = [
+      ...(body.knowledgeCollectionIds ??
+        (tools.includes('knowledge_search')
+          ? agent.knowledgeCollectionIds
+          : [])),
+    ].sort();
     const objective = body.objective?.trim() ?? agent.objective;
     const temperature =
       body.temperature === undefined ? agent.temperature : body.temperature;
@@ -519,7 +533,9 @@ export class MockAgentsDb {
       executionMode !== agent.executionMode ||
       instructions.trim() !== agent.instructions.trim() ||
       model !== agent.model ||
-      tools.join(',') !== agent.tools.join(',');
+      tools.join(',') !== agent.tools.join(',') ||
+      knowledgeCollectionIds.join(',') !==
+        agent.knowledgeCollectionIds.join(',');
     const chain = body.triggers?.agent;
     const cron = body.triggers?.cron;
     Object.assign(agent, {
@@ -528,6 +544,7 @@ export class MockAgentsDb {
       instructions,
       model,
       tools: [...tools],
+      knowledgeCollectionIds,
       objective,
       temperature,
       executionMode,
@@ -562,6 +579,7 @@ export class MockAgentsDb {
         instructions,
         model,
         tools: [...tools],
+        knowledgeCollectionIds,
         objective,
         temperature,
         executionMode,
