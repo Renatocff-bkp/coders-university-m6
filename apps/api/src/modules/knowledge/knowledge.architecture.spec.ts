@@ -37,6 +37,14 @@ const forbidden = [
     reason: 'importa o SDK do Pinecone',
   },
   {
+    pattern: /from ['"](@redis\/|redis['"])/,
+    reason: 'importa o cliente Redis (use a porta CACHE)',
+  },
+  {
+    pattern: /from ['"][^'"]*\/shared\/cache\/(?!cache-port|cache-key)/,
+    reason: 'importa a implementação do cache (use a porta CACHE)',
+  },
+  {
     pattern: /from ['"][^'"]*\/(runs|agents|memory)\//,
     reason: 'depende de agents, runs ou memory (eles dependem deste módulo)',
   },
@@ -83,6 +91,17 @@ describe('arquitetura do módulo knowledge', () => {
           !path.startsWith('shared/mastra/')) ||
         (/X-Pinecone-API-Version/.test(text) &&
           !path.startsWith('shared/vector-store/'))
+      );
+    });
+    expect(offenders.map((f) => relative(src, f))).toEqual([]);
+  });
+
+  it('só shared/cache/redis-client.ts importa o cliente Redis (spec 006, RNF3)', () => {
+    const offenders = tsFiles(src, false).filter((file) => {
+      const path = relative(src, file).replace(/\\/g, '/');
+      return (
+        /from ['"](@redis\/|redis['"])/.test(readFileSync(file, 'utf8')) &&
+        path !== 'shared/cache/redis-client.ts'
       );
     });
     expect(offenders.map((f) => relative(src, f))).toEqual([]);

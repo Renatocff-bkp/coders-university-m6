@@ -78,6 +78,13 @@
       "when": 1797377563964,
       "tag": "0010_knowledge_base",
       "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1797464829340,
+      "tag": "0011_cache_entries",
+      "breakpoints": true
     }
   ]
 }

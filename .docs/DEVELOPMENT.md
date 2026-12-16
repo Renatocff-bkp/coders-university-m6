@@ -5,7 +5,7 @@
 ```bash
 bun install               # instala dependências e o hook de commit (husky)
 cp .env.example .env
-bun run infra:up          # Postgres e Pinecone Local via Docker
+bun run infra:up          # Postgres, Pinecone Local e Redis via Docker
 bun run db:migrate        # aplica as migrations
 bun run dev               # sobe todas as apps (turbo)
 bun run dev:api           # só a API
@@ -81,7 +81,7 @@ Use `uuid` com `defaultRandom()` como chave primária, `timestamp with time zone
 - **Unitários** (`*.spec.ts`/`*.spec.tsx`) ao lado do código, com Vitest (`vi.fn()`, não `jest.fn()`). Cubra o comportamento que você mudou.
 - **E2E da API** em `apps/api/test/*.e2e-spec.ts` (Supertest) para fluxos HTTP; precisam do Postgres no ar. Os arquivos rodam em série (`fileParallelism: false`), porque fazem `TRUNCATE` no mesmo banco.
 - **E2E da web** em `apps/web/e2e/*.spec.ts` (Playwright + `@axe-core/playwright`) contra o build de produção (`vite preview`), com a API interceptada; exigem `bunx playwright install chromium`.
-- Testes não chamam provedores de LLM reais: use fakes da abstração de execução. Na base de conhecimento, troque `EMBEDDER` (`test/fakes/hashing-embedder.ts`) e `VECTOR_STORE` (`InMemoryVectorStore`) com `overrideProvider`; as fixtures de extração ficam em `apps/api/test/fixtures/knowledge/`.
+- Testes não chamam provedores de LLM reais: use fakes da abstração de execução. Na base de conhecimento, troque `EMBEDDER` (`test/fakes/hashing-embedder.ts`) e `VECTOR_STORE` (`InMemoryVectorStore`) com `overrideProvider`; as fixtures de extração ficam em `apps/api/test/fixtures/knowledge/`. No cache (spec 006), os unitários usam `InMemoryCacheLayer`; os e2e usam a L2 real no Postgres de teste e trocam `REDIS_CONNECTION` por `test/fakes/fake-redis.ts` (sem Redis real). Os testes não carregam o `.env`, então rodam sem `REDIS_URL`.
 - Na web, o `XMLHttpRequest` do jsdom não passa pelo MSW: `src/test/setup.ts` o troca por `FetchBackedXhr` (`src/test/fetch-xhr.ts`) para testar uploads.
 
 ## Git

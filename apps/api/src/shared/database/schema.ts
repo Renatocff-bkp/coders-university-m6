@@ -11,6 +11,7 @@ import {
   numeric,
   pgEnum,
   pgTable,
+  primaryKey,
   real,
   text,
   timestamp,
@@ -539,6 +540,31 @@ export const knowledgeChunks = pgTable(
     uniqueIndex('knowledge_chunks_document_id_chunk_index_unique').on(
       table.documentId,
       table.chunkIndex,
+    ),
+  ],
+);
+
+/**
+ * Camada L2 do cache (spec 006). Só o hash da chave é guardado, nunca o texto
+ * de origem. Linhas vencidas são ignoradas na leitura e apagadas ao serem lidas.
+ */
+export const cacheEntries = pgTable(
+  'cache_entries',
+  {
+    namespace: text('namespace').notNull(),
+    /** sha256 em hexadecimal da chave canônica. */
+    keyHash: text('key_hash').notNull(),
+    value: jsonb('value').notNull(),
+    expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.namespace, table.keyHash] }),
+    index('cache_entries_namespace_expires_at_idx').on(
+      table.namespace,
+      table.expiresAt,
     ),
   ],
 );

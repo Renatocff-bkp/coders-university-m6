@@ -8,7 +8,7 @@ import {
 } from '../../src/shared/knowledge/knowledge-ports.js';
 
 export class HashingEmbedder implements Embedder {
-  readonly model = 'openai/text-embedding-3-small';
+  model = 'openai/text-embedding-3-small';
   readonly dimensions = 1536;
   /** Simula a falta de OPENAI_API_KEY. */
   keyConfigured = true;
