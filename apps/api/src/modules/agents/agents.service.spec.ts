@@ -31,6 +31,7 @@ const agent: StoredAgent = {
   temperature: null,
   executionMode: 'loop',
   knowledgeCollectionIds: [],
+  requiresApproval: false,
   currentVersionId: '11111111-1111-4111-8111-111111111111',
   memory: { enabled: true },
   triggers: {
@@ -170,6 +171,7 @@ describe('AgentsService', () => {
         temperature: null,
         executionMode: 'loop',
         knowledgeCollectionIds: [],
+        requiresApproval: false,
         memory: { enabled: true },
         triggers: draftTriggers,
       });

@@ -166,6 +166,7 @@ describe('Base de conhecimento (e2e)', () => {
         timeoutMs: 300_000,
         maxConcurrency: 2,
         maxChainDepth: 1,
+        maxPlanRounds: 2,
         timersEnabled: false,
       })
       .overrideProvider(EMBEDDER)

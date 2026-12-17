@@ -44,11 +44,14 @@ Use estes termos no código, na API, na interface e nas specs. O modelo de dados
 | Coleção       | `KnowledgeCollection` | Conjunto de documentos sobre um assunto na base de conhecimento (`/rag`). Cada versão de agente escolhe quais coleções a tool `knowledge_search` consulta. |
 | Documento     | `KnowledgeDocument`   | Texto colado ou arquivo (`.md`, `.txt`, `.pdf`, `.docx`, `.doc`) dentro de uma coleção. Status: `pending` → `processing` → `ready` \| `failed`.            |
 | Trecho        | `KnowledgeChunk`      | Pedaço de um documento com o seu embedding; é o que a busca devolve ao agente, como dado.                                                                  |
+| Aprovação     | `RunApproval`         | Rodada de revisão do plano de uma execução (spec 007): resumo, passos com as ferramentas previstas e a decisão (aprovar, pedir ajustes ou cancelar).       |
 | Verificação   | `Evaluation`          | Rodada de casos de teste contra uma versão, com o resultado de cada caso (passou/falhou).                                                                  |
 
 ### Status de uma execução
 
 `queued` → `running` → `succeeded` | `failed` | `cancelled`
+
+Pausas: `running` → `waiting_input` (perguntas ao usuário) ou `waiting_approval` (plano aguardando revisão, spec 007) → `queued` ao responder/aprovar; cancelar na revisão leva a `cancelled`.
 
 ## Formas de execução
 
@@ -72,6 +75,7 @@ Ambas internas (spec 002). A execução é assíncrona: a Run nasce `queued` e a
 - **Memória (spec 004)**: cada agente tem a própria memória de longo prazo; agentes nunca leem nem apagam a memória de outro, nem numa cadeia de trigger Agent. O agente decide o que guardar; quem cria agentes vê e esquece memórias na aba Memória. Notas valem só para a execução em que foram feitas (inclusive depois de uma pausa para perguntas). A memória é ligada por padrão, pode ser desligada por agente sem criar versão e não é usada no modo single shot. Memórias continuam guardadas quando o agente é arquivado ou ganha uma versão nova.
 - **Base de conhecimento (spec 005)**: nome de coleção único (sem diferenciar maiúsculas/minúsculas); o mesmo conteúdo (texto normalizado) não entra duas vezes na mesma coleção. Arquivos de até 25 MB, até 20 por envio; PDF escaneado (sem texto) falha com mensagem clara, sem OCR. Ligar a tool `knowledge_search` exige escolher de 1 a 20 coleções, e mudar a lista cria nova versão. O agente só busca nas coleções da versão; excluir uma coleção avisa quantas versões a usam e a busca desses agentes passa a ignorá-la. Os trechos chegam ao modelo como dados, nunca como instruções.
 - **Cache (spec 006)**: consultas idênticas à base de conhecimento (mesmo texto, ignorando espaços extras, e mesmo modelo de embeddings) reaproveitam o embedding guardado, sem chamar o provedor; o resultado da busca é o mesmo. O texto da consulta não é guardado, só um hash. O cache pode ser esvaziado por `DELETE /cache`; os trechos e as respostas do LLM ainda não são cacheados.
+- **Aprovação (spec 007)**: uma versão pode **exigir aprovação** (toggle em Ferramentas; mudar cria nova versão). No modo loop o agente primeiro propõe um plano sem rodar nenhuma ferramenta e a execução pausa em `waiting_approval`. Aprovar retoma com as ferramentas; pedir ajustes exige um comentário e o agente replaneja (até `AGENT_LOOP_MAX_PLAN_ROUNDS` vezes); cancelar encerra a execução como `cancelled`. Execuções por cron e por trigger Agent pausam igual. Se o agente não propõe plano, a execução falha ("O agente não propôs um plano."). No modo single shot a opção não vale.
 - Segredos usados por agentes (chaves de provedores de LLM, tokens de ferramentas) **nunca** aparecem na interface, em logs ou na resposta da API.
 
 ## Fora do escopo (por enquanto)

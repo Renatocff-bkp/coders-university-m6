@@ -28,10 +28,12 @@ import { RunsService } from '../../../runs.service.js';
 import {
   agentIdSchema,
   answerRunSchema,
+  approvalRunSchema,
   createRunSchema,
   pageQuerySchema,
   runIdSchema,
   type AnswerRunDto,
+  type ApprovalRunDto,
   type CreateRunDto,
   type PageQueryDto,
 } from './dto/run-request.dto.js';
@@ -112,6 +114,34 @@ export class RunsController {
     @Body({ schema: answerRunSchema }) body: AnswerRunDto,
   ): Promise<RunResponse> {
     return presentRun(await this.runs.answer(runId, body.answers));
+  }
+
+  @Post('runs/:id/approval')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary:
+      'Decide sobre o plano proposto (spec 007): aprovar, pedir ajustes ou cancelar',
+  })
+  @ApiOkResponse({ standardSchema: runResponseSchema })
+  @ApiNotFoundResponse(errorResponse)
+  @ApiConflictResponse({
+    ...errorResponse,
+    description: 'A execução não está aguardando aprovação',
+  })
+  @ApiUnprocessableEntityResponse({
+    ...errorResponse,
+    description: 'Limite de revisões atingido: só aprovar ou cancelar',
+  })
+  async decideApproval(
+    @Param('id', { schema: runIdSchema }) runId: string,
+    @Body({ schema: approvalRunSchema }) body: ApprovalRunDto,
+  ): Promise<RunResponse> {
+    return presentRun(
+      await this.runs.decideApproval(runId, {
+        decision: body.decision,
+        feedback: body.feedback ?? null,
+      }),
+    );
   }
 
   @Get('runs/:id')

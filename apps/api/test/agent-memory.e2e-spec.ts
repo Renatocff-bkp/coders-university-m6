@@ -77,6 +77,7 @@ describe('Memória dos agentes (e2e)', () => {
     timeoutMs: 300_000,
     maxConcurrency: 4,
     maxChainDepth: 2,
+    maxPlanRounds: 2,
     timersEnabled: false,
   };
   const runner = {

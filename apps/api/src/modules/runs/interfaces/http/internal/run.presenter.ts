@@ -74,6 +74,18 @@ export function presentRun(run: Run): RunResponse {
       options: [...question.options],
       answeredAt: iso(question.answeredAt),
     })),
+    approvals: run.approvals.map((approval) => ({
+      round: approval.round,
+      summary: approval.summary,
+      steps: approval.steps.map((step) => ({
+        description: step.description,
+        tools: [...step.tools],
+      })),
+      decision: approval.decision,
+      feedback: approval.feedback,
+      decidedAt: iso(approval.decidedAt),
+      createdAt: approval.createdAt.toISOString(),
+    })),
   };
 }
 

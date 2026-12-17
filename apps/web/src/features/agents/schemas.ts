@@ -76,6 +76,7 @@ export function createAgentFormSchema(
       cronTimezone: z.string(),
       tools: z.array(z.enum(TOOL_IDS, { error: 'Ferramenta desconhecida.' })),
       knowledgeCollectionIds: z.array(z.string()),
+      requiresApproval: z.boolean(),
       agentTriggerEnabled: z.boolean(),
       agentTriggerTargetId: z.string(),
     })

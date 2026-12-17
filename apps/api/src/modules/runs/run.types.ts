@@ -5,6 +5,8 @@ export const RUN_STATUSES = [
   'running',
   /** Pausada: o agente fez perguntas e espera as respostas do usuário. */
   'waiting_input',
+  /** Pausada: o agente propôs um plano e espera a revisão (spec 007). */
+  'waiting_approval',
   'succeeded',
   'failed',
   'cancelled',
@@ -18,6 +20,7 @@ export const ACTIVE_RUN_STATUSES = [
   'queued',
   'running',
   'waiting_input',
+  'waiting_approval',
 ] as const;
 
 /** Campos comuns da Run, sem a entrada e a saída completas. */
@@ -67,6 +70,7 @@ export const LOOP_STATES = [
   'acting',
   'observing',
   'waiting_user',
+  'waiting_approval',
   'completed',
   'stopped',
   'failed',
@@ -92,6 +96,11 @@ export const LOOP_TRANSITION_EVENTS = [
   'asked',
   'resumed',
   'error',
+  'plan_proposed',
+  'approved',
+  'revision_requested',
+  'cancelled',
+  'tool_refused',
 ] as const;
 export type LoopTransitionEvent = (typeof LOOP_TRANSITION_EVENTS)[number];
 
@@ -141,6 +150,34 @@ export interface RunQuestion {
   answeredAt: Date | null;
 }
 
+/** Passo de um plano proposto (spec 007). */
+export interface RunPlanStep {
+  description: string;
+  tools: string[];
+}
+
+export const APPROVAL_DECISIONS = ['approve', 'revise', 'cancel'] as const;
+export type ApprovalDecisionKind = (typeof APPROVAL_DECISIONS)[number];
+
+/** Rodada de revisão do plano: o plano proposto e a decisão (spec 007). */
+export interface RunApproval {
+  /** Rodada, a partir de 1. */
+  round: number;
+  summary: string;
+  steps: RunPlanStep[];
+  /** Nula enquanto aguarda a revisão. */
+  decision: ApprovalDecisionKind | null;
+  feedback: string | null;
+  decidedAt: Date | null;
+  createdAt: Date;
+}
+
+/** Decisão sobre o plano pendente, como chega de quem revisa. */
+export interface ApprovalInput {
+  decision: ApprovalDecisionKind;
+  feedback?: string | null;
+}
+
 export interface Run extends RunBase {
   input: string;
   output: string | null;
@@ -154,6 +191,8 @@ export interface Run extends RunBase {
   transitions: RunTransition[];
   /** Perguntas feitas ao usuário, de todas as rodadas, em ordem. */
   questions: RunQuestion[];
+  /** Rodadas de revisão do plano (spec 007), em ordem; vazio sem aprovação. */
+  approvals: RunApproval[];
   /** Quem acionou esta Run (trigger `agent`); nulo nas demais. */
   parentRun: { id: string; agent: { id: string; name: string } } | null;
   /** Agentes que esta Run acionou ao terminar, com o que receberam e devolveram. */
@@ -206,13 +245,25 @@ export interface RunExecution {
     executionMode: 'loop' | 'single_shot';
     /** Coleções lidas por `knowledge_search` (spec 005). */
     knowledgeCollectionIds: string[];
+    /** Exige aprovação do plano antes de executar (spec 007). */
+    requiresApproval: boolean;
   };
   chainDepth: number;
   startedAt: Date;
   /** Memória do agente ligada (`agent_configs.memory_enabled`). */
   memoryEnabled: boolean;
-  /** Retomada depois das respostas do usuário (null na primeira execução). */
-  resume: { checkpoint: unknown; answers: string[] } | null;
+  /**
+   * Retomada depois das respostas do usuário ou da decisão sobre o plano
+   * (null na primeira execução).
+   */
+  resume: {
+    checkpoint: unknown;
+    answers: string[];
+    approval: {
+      decision: 'approve' | 'revise';
+      feedback: string | null;
+    } | null;
+  } | null;
 }
 
 export interface RunOutcome {
@@ -228,9 +279,13 @@ export interface RunOutcome {
   steps: Omit<RunStep, 'index'>[];
   loop: RunLoop | null;
   transitions: RunTransition[];
-  /** O agente pausou para perguntar: grava as perguntas e o checkpoint. */
+  /**
+   * O agente pausou: para perguntar (grava as perguntas) ou para a revisão do
+   * plano (`plan`, spec 007), sempre com o checkpoint.
+   */
   pause: {
     questions: { question: string; options: string[] }[];
+    plan: { summary: string; steps: RunPlanStep[] } | null;
     checkpoint: unknown;
   } | null;
 }

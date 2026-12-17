@@ -31,3 +31,20 @@ export class RunNotWaitingError extends RunDomainError {
 
 /** Respostas que não fecham com as perguntas pendentes (`400`). */
 export class RunAnswersInvalidError extends RunDomainError {}
+
+/** Decisão sobre o plano de uma Run que não aguarda aprovação (`409`, spec 007). */
+export class RunNotWaitingApprovalError extends RunDomainError {
+  constructor(readonly runId: string) {
+    super('Esta execução não está aguardando aprovação.');
+  }
+}
+
+/** Decisão inválida (ex.: ajustes sem comentário) (`400`, spec 007). */
+export class RunApprovalInvalidError extends RunDomainError {}
+
+/** Mais pedidos de ajuste que o limite da Run (`422`, spec 007). */
+export class RunPlanRoundsExceededError extends RunDomainError {
+  constructor(readonly maxRounds: number) {
+    super('Limite de revisões atingido: aprove ou cancele.');
+  }
+}

@@ -71,6 +71,7 @@ export function makeRun(agent: Agent, overrides: Partial<Run> = {}): Run {
     steps: loopSteps(MOCK_OUTPUT, inputTokens, outputTokens),
     ...completedLoop('Execute sua tarefa conforme as suas instruções.'),
     questions: [],
+    approvals: [],
     parentRun: null,
     handoffs: [],
     notes: {},
@@ -118,6 +119,42 @@ export function makeWaitingRun(
     },
     transitions: [],
     questions: OPEN_QUESTIONS.map((question) => ({ ...question })),
+    ...overrides,
+  });
+}
+
+/** Run aguardando a revisão do plano (spec 007). */
+export function makeApprovalRun(
+  agent: Agent,
+  overrides: Partial<Run> = {},
+): Run {
+  return makeRun(agent, {
+    status: 'waiting_approval',
+    output: null,
+    finishReason: 'needs_approval',
+    finishedAt: null,
+    durationMs: null,
+    loop: {
+      state: 'waiting_approval',
+      objective: 'Resumir os PRs abertos',
+      goalStatus: 'in_progress',
+      progress: 'Plano proposto.',
+    },
+    transitions: [],
+    approvals: [
+      {
+        round: 1,
+        summary: 'Buscar os PRs abertos e resumir por time.',
+        steps: [
+          { description: 'Buscar os PRs abertos hoje', tools: ['shell'] },
+          { description: 'Agrupar por time e resumir', tools: [] },
+        ],
+        decision: null,
+        feedback: null,
+        decidedAt: null,
+        createdAt: BASE_DATE,
+      },
+    ],
     ...overrides,
   });
 }
@@ -267,6 +304,7 @@ export function versionsOf(agent: Agent): AgentVersion[] {
       temperature: current ? agent.temperature : null,
       executionMode: current ? agent.executionMode : 'loop',
       knowledgeCollectionIds: current ? [...agent.knowledgeCollectionIds] : [],
+      requiresApproval: current ? agent.requiresApproval : false,
       instructions: current
         ? agent.instructions
         : `Instruções da versão ${number}: resuma os pull requests abertos em português.`,

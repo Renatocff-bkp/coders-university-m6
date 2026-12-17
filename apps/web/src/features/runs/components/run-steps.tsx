@@ -195,7 +195,9 @@ function HandoffItems({
                   ? `Aguardando ${handoff.agent.name} terminar…`
                   : handoff.status === 'waiting_input'
                     ? `${handoff.agent.name} está esperando respostas.`
-                    : 'Sem retorno.'}
+                    : handoff.status === 'waiting_approval'
+                      ? `${handoff.agent.name} está aguardando a aprovação do plano.`
+                      : 'Sem retorno.'}
               </p>
             )}
             {runLink}

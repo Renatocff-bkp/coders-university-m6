@@ -73,6 +73,7 @@ describe('Agent versions (e2e)', () => {
           temperature: null,
           executionMode: 'loop',
           knowledgeCollectionIds: [],
+          requiresApproval: false,
           current: true,
           createdAt: expect.any(String),
         },
@@ -200,6 +201,7 @@ describe('Agent versions (e2e)', () => {
         'temperature',
         'executionMode',
         'knowledgeCollectionIds',
+        'requiresApproval',
         'memory',
       ].sort(),
     );

@@ -17,6 +17,7 @@ export const LOOP_STATE_LABELS: Record<LoopState, string> = {
   acting: 'Agindo',
   observing: 'Observando',
   waiting_user: 'Aguardando você',
+  waiting_approval: 'Aguardando aprovação',
   completed: 'Concluído',
   stopped: 'Interrompido',
   failed: 'Falhou',
@@ -47,6 +48,11 @@ const EVENT_LABELS: Record<LoopTransitionEvent, string> = {
   asked: 'perguntou',
   resumed: 'retomou',
   error: 'erro',
+  plan_proposed: 'propôs plano',
+  approved: 'plano aprovado',
+  revision_requested: 'ajustes pedidos',
+  cancelled: 'cancelada',
+  tool_refused: 'ferramenta recusada',
 };
 
 const FINAL_STATES: readonly LoopState[] = ['completed', 'stopped', 'failed'];

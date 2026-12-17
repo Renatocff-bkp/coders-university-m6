@@ -21,6 +21,7 @@ import {
   agentConfigs,
   agentVersions,
   runs,
+  runApprovals,
   runQuestions,
   runSteps,
   runTransitions,
@@ -30,6 +31,7 @@ import type { PageQuery } from '../agents/agent.types.js';
 import { preview } from './run.rules.js';
 import {
   ACTIVE_RUN_STATUSES,
+  type ApprovalDecisionKind,
   type NewAgentTriggeredRun,
   type NewCronRun,
   type NewRun,
@@ -179,6 +181,7 @@ export class RunsRepository {
         temperature: row.version.temperature,
         executionMode: row.version.executionMode,
         knowledgeCollectionIds: row.version.knowledgeCollectionIds,
+        requiresApproval: row.version.requiresApproval,
       },
       chainDepth: row.run.chainDepth,
       startedAt: row.run.startedAt ?? now,
@@ -186,13 +189,129 @@ export class RunsRepository {
       resume:
         row.run.loopCheckpoint === null
           ? null
-          : {
-              checkpoint: row.run.loopCheckpoint,
-              answers: (await this.lastRound(runId)).map(
-                (question) => question.answer ?? '',
-              ),
-            },
+          : awaitsApproval(row.run.loopCheckpoint)
+            ? {
+                checkpoint: row.run.loopCheckpoint,
+                answers: [],
+                approval: await this.lastApprovalDecision(runId),
+              }
+            : {
+                checkpoint: row.run.loopCheckpoint,
+                answers: (await this.lastRound(runId)).map(
+                  (question) => question.answer ?? '',
+                ),
+                approval: null,
+              },
     };
+  }
+
+  /**
+   * Decisão da rodada de revisão mais recente, para retomar o loop (spec
+   * 007). Nula se não houver decisão de continuar (aprovar ou ajustar).
+   */
+  private async lastApprovalDecision(runId: string): Promise<{
+    decision: 'approve' | 'revise';
+    feedback: string | null;
+  } | null> {
+    const [last] = await this.db
+      .select({
+        decision: runApprovals.decision,
+        feedback: runApprovals.feedback,
+      })
+      .from(runApprovals)
+      .where(eq(runApprovals.runId, runId))
+      .orderBy(desc(runApprovals.round))
+      .limit(1);
+    if (last?.decision !== 'approve' && last?.decision !== 'revise') {
+      return null;
+    }
+    return { decision: last.decision, feedback: last.feedback };
+  }
+
+  /**
+   * Decisão sobre o plano pendente (spec 007), numa transação condicional a
+   * `waiting_approval`: duas decisões ao mesmo tempo, uma vence (RNF3).
+   * Aprovar ou ajustar devolve a Run à fila; cancelar a encerra `cancelled`,
+   * com o loop em `stopped` e a transição registrada.
+   */
+  async decideApproval(
+    runId: string,
+    input: { decision: ApprovalDecisionKind; feedback: string | null },
+    options: { now: Date; maxRevisions: number },
+  ): Promise<
+    | { status: 'decided'; round: number }
+    | { status: 'not_waiting' }
+    | { status: 'rounds_exceeded' }
+  > {
+    const { now } = options;
+    return this.db.transaction(async (tx) => {
+      const [run] = await tx
+        .select({ id: runs.id, checkpoint: runs.loopCheckpoint })
+        .from(runs)
+        .where(and(eq(runs.id, runId), eq(runs.status, 'waiting_approval')))
+        .for('update');
+      if (!run) {
+        return { status: 'not_waiting' as const };
+      }
+      const rounds = await tx
+        .select()
+        .from(runApprovals)
+        .where(eq(runApprovals.runId, runId))
+        .orderBy(asc(runApprovals.round));
+      const pending = rounds.at(-1);
+      if (!pending || pending.decision !== null) {
+        return { status: 'not_waiting' as const };
+      }
+      const revisions = rounds.filter(
+        (round) => round.decision === 'revise',
+      ).length;
+      if (input.decision === 'revise' && revisions >= options.maxRevisions) {
+        return { status: 'rounds_exceeded' as const };
+      }
+      await tx
+        .update(runApprovals)
+        .set({
+          decision: input.decision,
+          feedback: input.feedback,
+          decidedAt: now,
+        })
+        .where(eq(runApprovals.id, pending.id));
+
+      if (input.decision !== 'cancel') {
+        await tx
+          .update(runs)
+          .set({ status: 'queued', queuedAt: now, heartbeatAt: now })
+          .where(eq(runs.id, runId));
+        return { status: 'decided' as const, round: pending.round };
+      }
+
+      const [{ next }] = await tx
+        .select({
+          next: sql<number>`coalesce(max(${runTransitions.index}), -1)::int + 1`,
+        })
+        .from(runTransitions)
+        .where(eq(runTransitions.runId, runId));
+      await tx
+        .update(runs)
+        .set({
+          status: 'cancelled',
+          error: CANCELLED_IN_REVIEW,
+          finishedAt: now,
+          loopState: 'stopped',
+          loopCheckpoint: null,
+        })
+        .where(eq(runs.id, runId));
+      await tx.insert(runTransitions).values({
+        runId,
+        index: next,
+        fromState: 'waiting_approval',
+        toState: 'stopped',
+        event: 'cancelled',
+        iteration: checkpointIteration(run.checkpoint),
+        reason: CANCELLED_IN_REVIEW,
+      });
+      return { status: 'decided' as const, round: pending.round };
+    });
   }
 
   /** Perguntas da rodada mais recente, em ordem. */
@@ -260,7 +379,9 @@ export class RunsRepository {
         .update(runs)
         .set({
           status: outcome.pause
-            ? 'waiting_input'
+            ? outcome.pause.plan
+              ? 'waiting_approval'
+              : 'waiting_input'
             : outcome.error === null
               ? 'succeeded'
               : 'failed',
@@ -288,7 +409,23 @@ export class RunsRepository {
       if (!updated) {
         return false;
       }
-      if (outcome.pause) {
+      if (outcome.pause?.plan) {
+        const [{ round }] = await tx
+          .select({
+            round: sql<number>`coalesce(max(${runApprovals.round}), 0)::int + 1`,
+          })
+          .from(runApprovals)
+          .where(eq(runApprovals.runId, runId));
+        await tx.insert(runApprovals).values({
+          runId,
+          round,
+          summary: outcome.pause.plan.summary,
+          steps: outcome.pause.plan.steps.map((step) => ({
+            description: step.description,
+            tools: [...step.tools],
+          })),
+        });
+      } else if (outcome.pause && outcome.pause.questions.length > 0) {
         const [{ round }] = await tx
           .select({
             round: sql<number>`coalesce(max(${runQuestions.round}), 0)::int + 1`,
@@ -481,6 +618,11 @@ export class RunsRepository {
       .from(runQuestions)
       .where(eq(runQuestions.runId, runId))
       .orderBy(asc(runQuestions.round), asc(runQuestions.index));
+    const approvals = await this.db
+      .select()
+      .from(runApprovals)
+      .where(eq(runApprovals.runId, runId))
+      .orderBy(asc(runApprovals.round));
     const handoffs = await this.db
       .select({ run: runs, agentName: agents.name })
       .from(runs)
@@ -539,6 +681,15 @@ export class RunsRepository {
         answer: question.answer,
         answeredAt: question.answeredAt,
       })),
+      approvals: approvals.map((approval) => ({
+        round: approval.round,
+        summary: approval.summary,
+        steps: approval.steps,
+        decision: approval.decision,
+        feedback: approval.feedback,
+        decidedAt: approval.decidedAt,
+        createdAt: approval.createdAt,
+      })),
       parentRun: parent
         ? {
             id: parent.id,
@@ -560,6 +711,26 @@ export class RunsRepository {
       })),
     };
   }
+}
+
+/** Erro gravado na Run cancelada na revisão do plano (spec 007). */
+export const CANCELLED_IN_REVIEW = 'Cancelada na revisão do plano.';
+
+/** O checkpoint é opaco; aqui só interessa por que a Run pausou. */
+function awaitsApproval(checkpoint: unknown): boolean {
+  return (
+    typeof checkpoint === 'object' &&
+    checkpoint !== null &&
+    (checkpoint as { awaiting?: unknown }).awaiting === 'approval'
+  );
+}
+
+function checkpointIteration(checkpoint: unknown): number {
+  const iteration =
+    typeof checkpoint === 'object' && checkpoint !== null
+      ? (checkpoint as { iteration?: unknown }).iteration
+      : undefined;
+  return typeof iteration === 'number' ? iteration : 0;
 }
 
 /** Encerra o loop em `failed`, sem criar estado em Runs que não usaram o loop. */

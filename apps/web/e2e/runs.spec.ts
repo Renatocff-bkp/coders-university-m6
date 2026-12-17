@@ -10,7 +10,7 @@ import {
   pausedScheduleAgent,
   scheduledAgent,
 } from '../src/test/fixtures/agents';
-import { AUTH_ERROR } from '../src/test/fixtures/runs';
+import { AUTH_ERROR, makeApprovalRun } from '../src/test/fixtures/runs';
 import { mockApi } from './support/mock-api';
 
 const failedRunId = fixtureId(20_002);
@@ -277,4 +277,44 @@ test('CA28: telas novas não rolam na horizontal em 375px', async ({ page }) => 
     );
     expect(overflow, screen.name).toBeLessThanOrEqual(0);
   }
+});
+
+test.describe('aprovação do plano (spec 007)', () => {
+  const approvalId = fixtureId(40_201);
+
+  test('toggle em Ferramentas, revisão do plano e aprovação', async ({
+    page,
+  }) => {
+    const api = await mockApi(page);
+    api.db.runs.unshift(makeApprovalRun(scheduledAgent, { id: approvalId }));
+
+    // O toggle fica na seção Ferramentas e vai no PATCH.
+    await page.goto(`/agents/${scheduledAgent.id}/edit`);
+    const toggle = page.getByRole('switch', { name: 'Exige aprovação' });
+    await expect(toggle).not.toBeChecked();
+    await toggle.click();
+    await page.getByRole('button', { name: 'Salvar alterações' }).click();
+    await expect
+      .poll(
+        () =>
+          api.requests.find(
+            (request) =>
+              request.method === 'PATCH' &&
+              request.path === `/agents/${scheduledAgent.id}`,
+          )?.body,
+      )
+      .toMatchObject({ requiresApproval: true });
+
+    await page.goto(`/runs/${approvalId}`);
+    const panel = page.getByRole('region', { name: 'Revisar plano' });
+    await expect(panel).toBeVisible();
+    await page.waitForLoadState('networkidle');
+    await expectNoSeriousViolations(page);
+
+    await panel.getByRole('button', { name: 'Aprovar e executar' }).click();
+    await expect(page.getByText('Status da execução: Concluída')).toBeVisible({
+      timeout: 10_000,
+    });
+    await expect(panel).toBeHidden();
+  });
 });

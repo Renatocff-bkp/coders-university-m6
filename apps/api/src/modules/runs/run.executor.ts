@@ -18,7 +18,11 @@ import { KnowledgeService } from '../knowledge/knowledge.service.js';
 import { MemoryService } from '../memory/memory.service.js';
 import { estimateCostUsd } from '../../shared/mastra/models.js';
 import { Clock } from './run.clock.js';
-import { INTERRUPTED_MESSAGE, runErrorMessage } from './run.rules.js';
+import {
+  INTERRUPTED_MESSAGE,
+  NO_PLAN_MESSAGE,
+  runErrorMessage,
+} from './run.rules.js';
 import type { RunCompletion, RunExecution, RunOutcome } from './run.types.js';
 
 export type RunCompletionHandler = (completion: RunCompletion) => Promise<void>;
@@ -232,8 +236,13 @@ export class RunExecutor
       return;
     }
     if (outcome.pause) {
-      // Pausada esperando o usuário: não terminou, não dispara o trigger Agent.
-      this.logTransition(execution, 'waiting_input', outcome);
+      // Pausada esperando o usuário (respostas ou revisão do plano): não
+      // terminou, não dispara o trigger Agent.
+      this.logTransition(
+        execution,
+        outcome.pause.plan ? 'waiting_approval' : 'waiting_input',
+        outcome,
+      );
       return;
     }
     this.logTransition(
@@ -299,6 +308,10 @@ export class RunExecutor
   }
 
   private success(execution: RunExecution, result: AgentRunResult): RunOutcome {
+    // Planejamento sem plano (spec 007): nada foi executado, a Run falha.
+    if (result.finishReason === 'no_plan') {
+      return this.outcome(execution, result, NO_PLAN_MESSAGE);
+    }
     return this.outcome(execution, result, null);
   }
 
@@ -387,6 +400,15 @@ export class RunExecutor
                 question: question.question,
                 options: [...question.options],
               })),
+              plan: result.pause.plan
+                ? {
+                    summary: result.pause.plan.summary,
+                    steps: result.pause.plan.steps.map((step) => ({
+                      description: step.description,
+                      tools: [...step.tools],
+                    })),
+                  }
+                : null,
               checkpoint: result.pause.checkpoint,
             }
           : null,
@@ -396,7 +418,8 @@ export class RunExecutor
   /** Log estruturado da transição, sem entrada nem saída (RNF4). */
   private logTransition(
     execution: RunExecution,
-    status: 'running' | 'waiting_input' | 'succeeded' | 'failed',
+    status:
+      'running' | 'waiting_input' | 'waiting_approval' | 'succeeded' | 'failed',
     outcome?: RunOutcome,
   ): void {
     this.logger.log({

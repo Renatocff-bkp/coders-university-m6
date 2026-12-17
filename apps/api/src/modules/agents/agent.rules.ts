@@ -56,6 +56,7 @@ export function resolveCreate(input: CreateAgentInput): AgentDraft {
     knowledgeCollectionIds: normalizeCollectionIds(
       input.knowledgeCollectionIds ?? [],
     ),
+    requiresApproval: input.requiresApproval ?? false,
     memory: { enabled: input.memory?.enabled ?? true },
     triggers: {
       endpoint: { enabled: input.triggers?.endpoint?.enabled ?? true },
@@ -95,6 +96,7 @@ export function mergeUpdate(
       input.temperature === undefined ? current.temperature : input.temperature,
     executionMode: input.executionMode ?? current.executionMode,
     knowledgeCollectionIds: mergeCollectionIds(current, input, tools),
+    requiresApproval: input.requiresApproval ?? current.requiresApproval,
     memory: { enabled: input.memory?.enabled ?? current.memory.enabled },
     triggers: {
       endpoint: {
@@ -244,12 +246,14 @@ type VersionedFields =
   | 'objective'
   | 'temperature'
   | 'executionMode'
-  | 'knowledgeCollectionIds';
+  | 'knowledgeCollectionIds'
+  | 'requiresApproval';
 
 /**
  * Uma edição cria nova versão quando muda o que afeta a execução: modelo,
- * tools, objetivo, temperatura, modo de execução ou instruções (ignorando
- * espaços nas pontas). Nome, descrição e triggers não versionam (spec 002, D3).
+ * tools, objetivo, temperatura, modo de execução, exigência de aprovação
+ * (spec 007) ou instruções (ignorando espaços nas pontas). Nome, descrição e
+ * triggers não versionam (spec 002, D3).
  */
 export function createsNewVersion(
   current: Pick<StoredAgent, VersionedFields>,
@@ -259,6 +263,7 @@ export function createsNewVersion(
     draft.model !== current.model ||
     draft.temperature !== current.temperature ||
     draft.executionMode !== current.executionMode ||
+    draft.requiresApproval !== current.requiresApproval ||
     draft.instructions.trim() !== current.instructions.trim() ||
     draft.objective.trim() !== current.objective.trim() ||
     normalizeToolIds(draft.tools).join(',') !==

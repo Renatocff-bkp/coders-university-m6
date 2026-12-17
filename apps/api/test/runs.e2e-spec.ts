@@ -73,6 +73,7 @@ describe('Runs (e2e)', () => {
     timeoutMs: 300_000,
     maxConcurrency: 4,
     maxChainDepth: 2,
+    maxPlanRounds: 2,
     timersEnabled: false,
   };
   const clock = { now: () => fixedNow ?? new Date() };
@@ -1199,7 +1200,11 @@ describe('Runs (e2e)', () => {
       expect(runner.run).toHaveBeenLastCalledWith(
         expect.objectContaining({
           input: 'gere o SQL',
-          resume: { checkpoint, answers: ['PostgreSQL', 'agentes'] },
+          resume: {
+            checkpoint,
+            answers: ['PostgreSQL', 'agentes'],
+            approval: null,
+          },
         }),
       );
       const run = await getRun(runId);
@@ -1258,6 +1263,284 @@ describe('Runs (e2e)', () => {
       expect(body.items[0]).toMatchObject({
         id: runId,
         status: 'waiting_input',
+      });
+    });
+  });
+
+  describe('aprovação do plano (spec 007)', () => {
+    const plan = {
+      summary: 'Listar os arquivos e resumir',
+      steps: [
+        { description: 'Listar arquivos', tools: ['shell'] },
+        { description: 'Resumir', tools: [] },
+      ],
+    };
+    const checkpoint = {
+      version: 1,
+      iteration: 1,
+      history: [],
+      awaiting: 'approval',
+      phase: 'planning',
+    };
+    const planResult: AgentRunResult = {
+      ...okResult,
+      text: '',
+      finishReason: 'needs_approval',
+      pause: { questions: [], plan, checkpoint },
+      loop: {
+        state: 'waiting_approval',
+        objective: 'Listar',
+        goalStatus: 'in_progress',
+        progress: 'plano proposto',
+        transitions: [
+          {
+            index: 0,
+            from: 'idle',
+            to: 'perceiving',
+            event: 'start',
+            iteration: 1,
+            reason: 'início',
+          },
+          {
+            index: 1,
+            from: 'perceiving',
+            to: 'reasoning',
+            event: 'perceived',
+            iteration: 1,
+            reason: 'percebeu',
+          },
+          {
+            index: 2,
+            from: 'reasoning',
+            to: 'waiting_approval',
+            event: 'plan_proposed',
+            iteration: 1,
+            reason: 'Plano proposto',
+          },
+        ],
+      },
+    };
+    const decide = (runId: string, body: object) =>
+      http().post(`/runs/${runId}/approval`).send(body);
+    const approvalAgent = (body: object = {}) =>
+      createAgent({ tools: ['shell'], requiresApproval: true, ...body });
+    const pauseForApproval = async (agentId: string) => {
+      runner.run.mockResolvedValueOnce(planResult);
+      const { body } = await startRun(agentId, { input: 'liste' }).expect(202);
+      await executor.idle();
+      return body.id as string;
+    };
+
+    it('CA2: ligar exige aprovação cria nova versão', async () => {
+      const agent = await createAgent();
+      const { body } = await http()
+        .patch(`/agents/${agent.id}`)
+        .send({ requiresApproval: true })
+        .expect(200);
+      expect(body).toMatchObject({ requiresApproval: true, currentVersion: 2 });
+      const { body: version } = await http()
+        .get(`/agents/${agent.id}/versions/1`)
+        .expect(200);
+      expect(version.requiresApproval).toBe(false);
+    });
+
+    it('CA3: pausa em waiting_approval com o plano e sem passos de tool', async () => {
+      const agent = await approvalAgent();
+      const runId = await pauseForApproval(agent.id);
+      expect(runner.run).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          version: expect.objectContaining({ requiresApproval: true }),
+        }),
+      );
+
+      const run = await getRun(runId);
+      expect(run).toMatchObject({
+        status: 'waiting_approval',
+        output: null,
+        finishedAt: null,
+        loop: { state: 'waiting_approval' },
+        questions: [],
+        approvals: [
+          {
+            round: 1,
+            summary: plan.summary,
+            steps: plan.steps,
+            decision: null,
+            feedback: null,
+            decidedAt: null,
+          },
+        ],
+      });
+      expect(
+        run.steps.some((step: { type: string }) => step.type === 'tool_call'),
+      ).toBe(false);
+    });
+
+    it('CA5: aprovar volta à fila, retoma com a decisão e termina', async () => {
+      const agent = await approvalAgent();
+      const runId = await pauseForApproval(agent.id);
+
+      const { body } = await decide(runId, { decision: 'approve' }).expect(200);
+      expect(body.status).toBe('queued');
+      expect(body.approvals[0]).toMatchObject({ decision: 'approve' });
+      await executor.idle();
+
+      expect(runner.run).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          resume: {
+            checkpoint,
+            answers: [],
+            approval: { decision: 'approve', feedback: null },
+          },
+        }),
+      );
+      const run = await getRun(runId);
+      expect(run.status).toBe('succeeded');
+      expect(run.approvals[0].decidedAt).not.toBeNull();
+    });
+
+    it('CA6/CA7: ajustes exigem comentário, voltam a planejar e têm limite', async () => {
+      const agent = await approvalAgent();
+      const runId = await pauseForApproval(agent.id);
+      await decide(runId, { decision: 'revise' }).expect(400);
+      await decide(runId, { decision: 'revise', feedback: '   ' }).expect(400);
+
+      // maxPlanRounds = 2 no config dos testes.
+      for (const round of [1, 2]) {
+        // A retomada continua a numeração: sem repetir as transições.
+        runner.run.mockResolvedValueOnce({
+          ...planResult,
+          loop: { ...planResult.loop!, transitions: [] },
+        });
+        await decide(runId, {
+          decision: 'revise',
+          feedback: `ajuste ${round}`,
+        }).expect(200);
+        await executor.idle();
+        expect(runner.run).toHaveBeenLastCalledWith(
+          expect.objectContaining({
+            resume: expect.objectContaining({
+              approval: { decision: 'revise', feedback: `ajuste ${round}` },
+            }),
+          }),
+        );
+      }
+      const waiting = await getRun(runId);
+      expect(waiting.status).toBe('waiting_approval');
+      expect(waiting.approvals).toHaveLength(3);
+
+      const refused = await decide(runId, {
+        decision: 'revise',
+        feedback: 'mais um',
+      }).expect(422);
+      expect(refused.body.message).toBe(
+        'Limite de revisões atingido: aprove ou cancele.',
+      );
+      expect((await getRun(runId)).status).toBe('waiting_approval');
+    });
+
+    it('CA8: cancelar encerra sem executar nem disparar o trigger Agent', async () => {
+      const target = await createAgent({ name: 'Revisor' });
+      const agent = await approvalAgent({
+        name: 'Escritor',
+        triggers: { agent: { enabled: true, targetAgentId: target.id } },
+      });
+      const runId = await pauseForApproval(agent.id);
+
+      const { body } = await decide(runId, {
+        decision: 'cancel',
+        feedback: 'não precisa mais',
+      }).expect(200);
+      await executor.idle();
+      expect(body).toMatchObject({
+        status: 'cancelled',
+        error: 'Cancelada na revisão do plano.',
+        loop: { state: 'stopped' },
+      });
+      expect(body.finishedAt).not.toBeNull();
+      expect(body.transitions.at(-1)).toMatchObject({
+        index: 3,
+        from: 'waiting_approval',
+        to: 'stopped',
+        event: 'cancelled',
+      });
+      expect(runner.run).toHaveBeenCalledTimes(1);
+      expect(await countRuns()).toBe(1);
+    });
+
+    it('CA9: decisões ao mesmo tempo: uma vence, a outra recebe 409', async () => {
+      const agent = await approvalAgent();
+      const runId = await pauseForApproval(agent.id);
+      const statuses = (
+        await Promise.all([
+          decide(runId, { decision: 'approve' }),
+          decide(runId, { decision: 'cancel' }),
+        ])
+      )
+        .map((response) => response.status)
+        .sort();
+      expect(statuses).toEqual([200, 409]);
+    });
+
+    it('recusa decisão em Run que não aguarda e corpo inválido', async () => {
+      const agent = await createAgent();
+      const { body: done } = await startRun(agent.id).expect(202);
+      await executor.idle();
+      await decide(done.id, { decision: 'approve' }).expect(409);
+      await decide(MISSING_ID, { decision: 'approve' }).expect(404);
+      await decide(done.id, { decision: 'talvez' }).expect(400);
+    });
+
+    it('CA10: aguardando aprovação conta como ativa para o cron e não é varrida', async () => {
+      const warn = vi.spyOn(Logger.prototype, 'warn');
+      const agent = await approvalAgent({
+        triggers: {
+          cron: { enabled: true, expression: '0 9 * * *', timezone: 'UTC' },
+        },
+      });
+      const runId = await pauseForApproval(agent.id);
+      await scheduler.fire(agent.id, new Date('2026-12-07T09:00:10.000Z'));
+      expect(await countRuns()).toBe(1);
+      expect(JSON.stringify(warn.mock.calls)).toContain('active_run');
+
+      await db.execute(
+        sql`update runs set started_at = now() - interval '2 hours', queued_at = now() - interval '2 hours' where id = ${runId}`,
+      );
+      expect(await sweeper.sweep()).toEqual([]);
+      expect((await getRun(runId)).status).toBe('waiting_approval');
+    });
+
+    it('CA12: editar o agente durante a pausa não muda a versão da Run', async () => {
+      const agent = await approvalAgent();
+      const runId = await pauseForApproval(agent.id);
+      await http()
+        .patch(`/agents/${agent.id}`)
+        .send({ requiresApproval: false })
+        .expect(200);
+      await decide(runId, { decision: 'approve' }).expect(200);
+      await executor.idle();
+      expect(runner.run).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          version: expect.objectContaining({
+            number: 1,
+            requiresApproval: true,
+          }),
+        }),
+      );
+    });
+
+    it('planejamento sem plano termina failed com mensagem clara', async () => {
+      const agent = await approvalAgent();
+      runner.run.mockResolvedValueOnce({
+        ...okResult,
+        text: '',
+        finishReason: 'no_plan',
+      });
+      const { body } = await startRun(agent.id).expect(202);
+      await executor.idle();
+      expect(await getRun(body.id)).toMatchObject({
+        status: 'failed',
+        error: 'O agente não propôs um plano.',
       });
     });
   });

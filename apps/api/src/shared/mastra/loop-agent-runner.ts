@@ -63,10 +63,12 @@ export class LoopAgentRunner implements AgentRunner {
         }),
         signal: request.signal,
         memory: request.memory,
+        requiresApproval: request.version.requiresApproval ?? false,
         resume: request.resume
           ? {
               checkpoint: toCheckpoint(request.resume.checkpoint),
               answers: request.resume.answers,
+              approval: request.resume.approval ?? null,
             }
           : undefined,
         onProgress: request.onProgress

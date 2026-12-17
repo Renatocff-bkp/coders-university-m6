@@ -31,6 +31,7 @@ export function emptyFormValues(): AgentFormValues {
     cronTimezone: browserTimeZone(),
     tools: [],
     knowledgeCollectionIds: [],
+    requiresApproval: false,
     agentTriggerEnabled: false,
     agentTriggerTargetId: '',
   };
@@ -59,6 +60,7 @@ export function agentToFormValues(agent: Agent): AgentFormValues {
     cronTimezone: cron.timezone,
     tools: normalizeTools(agent.tools),
     knowledgeCollectionIds: [...agent.knowledgeCollectionIds],
+    requiresApproval: agent.requiresApproval,
     agentTriggerEnabled: chain.enabled,
     agentTriggerTargetId: chain.targetAgentId ?? '',
   };
@@ -89,6 +91,8 @@ export function toCreateRequest(values: AgentFormValues): CreateAgentRequest {
     ...(values.tools.includes(KNOWLEDGE_TOOL_ID)
       ? { knowledgeCollectionIds: collectionIdsFor(values) }
       : {}),
+    // Desligada é o padrão da API: só envia quando liga.
+    ...(values.requiresApproval ? { requiresApproval: true } : {}),
     // Ligada é o padrão da API: só envia quando desliga.
     ...(values.memoryEnabled ? {} : { memory: { enabled: false } }),
     triggers: {
@@ -144,6 +148,10 @@ export function toUpdateRequest(
     collections.join(',') !== [...agent.knowledgeCollectionIds].sort().join(',')
   ) {
     body.knowledgeCollectionIds = collections;
+  }
+
+  if (values.requiresApproval !== agent.requiresApproval) {
+    body.requiresApproval = values.requiresApproval;
   }
 
   if (values.memoryEnabled !== agent.memory.enabled) {

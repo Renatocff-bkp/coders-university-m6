@@ -97,6 +97,8 @@ export interface StoredAgent {
   executionMode: ExecutionMode;
   /** Coleções da base de conhecimento da versão atual (spec 005). */
   knowledgeCollectionIds: string[];
+  /** Exige aprovação do plano antes de executar (spec 007). */
+  requiresApproval: boolean;
   currentVersionId: string;
   /** Memória do agente (spec 004); não versiona. */
   memory: { enabled: boolean };
@@ -123,6 +125,7 @@ export interface AgentVersion {
   temperature: number | null;
   executionMode: ExecutionMode;
   knowledgeCollectionIds: string[];
+  requiresApproval: boolean;
   createdAt: Date;
   current: boolean;
 }
@@ -175,6 +178,8 @@ export interface CreateAgentInput {
   executionMode?: ExecutionMode;
   /** Coleções lidas por `knowledge_search` (spec 005). */
   knowledgeCollectionIds?: string[];
+  /** Exige aprovação do plano antes de executar (spec 007). */
+  requiresApproval?: boolean;
   triggers?: TriggersInput;
   memory?: { enabled?: boolean };
 }
@@ -192,6 +197,7 @@ export interface AgentDraft {
   temperature: number | null;
   executionMode: ExecutionMode;
   knowledgeCollectionIds: string[];
+  requiresApproval: boolean;
   triggers: DraftTriggers;
   memory: { enabled: boolean };
 }

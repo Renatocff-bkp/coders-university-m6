@@ -29,6 +29,7 @@ const savedAgent: StoredAgent = {
   temperature: null,
   executionMode: 'loop',
   knowledgeCollectionIds: [],
+  requiresApproval: false,
   currentVersionId: '11111111-1111-4111-8111-111111111111',
   memory: { enabled: true },
   triggers: {
@@ -52,6 +53,7 @@ describe('agent.rules', () => {
         temperature: null,
         executionMode: 'loop',
         knowledgeCollectionIds: [],
+        requiresApproval: false,
         memory: { enabled: true },
         triggers: {
           endpoint: { enabled: true },

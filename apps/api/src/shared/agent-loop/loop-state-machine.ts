@@ -4,6 +4,7 @@
 /**
  * Estados do loop. `idle` é o inicial; os três últimos são finais.
  * `waiting_user` é uma pausa: a execução para e volta com as respostas.
+ * `waiting_approval` também (spec 007): para até alguém revisar o plano.
  */
 export const LOOP_STATES = [
   'idle',
@@ -12,6 +13,7 @@ export const LOOP_STATES = [
   'acting',
   'observing',
   'waiting_user',
+  'waiting_approval',
   'completed',
   'stopped',
   'failed',
@@ -41,6 +43,16 @@ export const TRANSITION_EVENTS = [
   'resumed',
   /** Erro do provedor, abort ou timeout. */
   'error',
+  /** Fase de planejamento (spec 007): o agente propôs um plano para revisão. */
+  'plan_proposed',
+  /** Plano aprovado: a execução continua, agora com as ferramentas. */
+  'approved',
+  /** Revisor pediu ajustes: o agente volta a planejar com o comentário. */
+  'revision_requested',
+  /** Revisor cancelou a execução na revisão do plano. */
+  'cancelled',
+  /** Modelo quis usar uma ferramenta no planejamento: recusado, sem executar. */
+  'tool_refused',
 ] as const;
 export type TransitionEvent = (typeof TRANSITION_EVENTS)[number];
 
@@ -56,10 +68,17 @@ export const LOOP_TRANSITIONS = {
     answered: 'completed',
     forced_stop: 'stopped',
     asked: 'waiting_user',
+    plan_proposed: 'waiting_approval',
+    tool_refused: 'observing',
   },
   acting: { acted: 'observing' },
   observing: { iterate: 'perceiving' },
   waiting_user: { resumed: 'perceiving' },
+  waiting_approval: {
+    approved: 'perceiving',
+    revision_requested: 'perceiving',
+    cancelled: 'stopped',
+  },
   completed: {},
   stopped: {},
   failed: {},
@@ -124,7 +143,8 @@ export class LoopStateMachine {
 
   /**
    * `from` e `firstIndex` servem para retomar uma execução pausada: a máquina
-   * volta em `waiting_user` e continua a numeração das transições.
+   * volta em `waiting_user` (ou `waiting_approval`) e continua a numeração
+   * das transições.
    */
   constructor(
     private readonly onTransition?: (transition: LoopTransition) => void,

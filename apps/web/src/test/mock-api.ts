@@ -94,6 +94,7 @@ export class MockAgentsDb {
     this.knowledge.reset();
     this.created = 0;
     this.answers.clear();
+    this.approvalDecisions.clear();
   }
 
   find(id: string) {
@@ -112,6 +113,13 @@ export class MockAgentsDb {
     const answersMatch = /^\/runs\/([^/]+)\/answers\/?$/.exec(path);
     if (answersMatch && method === 'POST') {
       return this.answerRun(decodeURIComponent(answersMatch[1]), request.body);
+    }
+    const approvalMatch = /^\/runs\/([^/]+)\/approval\/?$/.exec(path);
+    if (approvalMatch && method === 'POST') {
+      return this.decideApproval(
+        decodeURIComponent(approvalMatch[1]),
+        request.body,
+      );
     }
     const runMatch = /^\/runs\/([^/]+)\/?$/.exec(path);
     if (runMatch) {
@@ -386,6 +394,76 @@ export class MockAgentsDb {
     return { status: 202, body: run };
   }
 
+  /** Decisões sobre o plano recebidas por Run (spec 007). */
+  approvalDecisions = new Map<
+    string,
+    { decision: string; feedback?: string }[]
+  >();
+
+  private decideApproval(id: string, body: unknown): MockResponse {
+    const run = this.findRun(id);
+    if (!run) return { status: 404, body: errorBodies.notFound };
+    const pending = run.approvals.at(-1);
+    if (run.status !== 'waiting_approval' || !pending || pending.decision) {
+      return {
+        status: 409,
+        body: {
+          statusCode: 409,
+          error: 'Conflict',
+          message: 'Esta execução não está aguardando aprovação.',
+        },
+      };
+    }
+    const { decision, feedback } = (body ?? {}) as {
+      decision?: string;
+      feedback?: string;
+    };
+    if (
+      decision !== 'approve' &&
+      decision !== 'revise' &&
+      decision !== 'cancel'
+    ) {
+      return {
+        status: 400,
+        body: errorBodies.badRequest([
+          { path: 'decision', message: 'Decisão inválida.' },
+        ]),
+      };
+    }
+    const comment = feedback?.trim() ?? '';
+    if (decision === 'revise' && !comment) {
+      return {
+        status: 400,
+        body: errorBodies.badRequest([
+          {
+            path: 'feedback',
+            message: 'Escreva o que precisa mudar no plano.',
+          },
+        ]),
+      };
+    }
+    const now = new Date().toISOString();
+    Object.assign(pending, {
+      decision,
+      feedback: comment || null,
+      decidedAt: now,
+    });
+    const list = this.approvalDecisions.get(id) ?? [];
+    list.push({ decision, ...(feedback === undefined ? {} : { feedback }) });
+    this.approvalDecisions.set(id, list);
+    Object.assign(
+      run,
+      decision === 'cancel'
+        ? {
+            status: 'cancelled',
+            error: 'Cancelada na revisão do plano.',
+            finishedAt: now,
+          }
+        : { status: 'queued' },
+    );
+    return { status: 200, body: run };
+  }
+
   private getRun(id: string): MockResponse {
     const run = this.findRun(id);
     if (!run) {
@@ -485,6 +563,7 @@ export class MockAgentsDb {
       currentVersion: 1,
       tools: [...(body.tools ?? [])],
       knowledgeCollectionIds: [...(body.knowledgeCollectionIds ?? [])].sort(),
+      requiresApproval: body.requiresApproval ?? false,
       runnable: { manual: true, reason: null },
       memory: { enabled: body.memory?.enabled ?? true },
       triggers: {
@@ -527,7 +606,9 @@ export class MockAgentsDb {
     const temperature =
       body.temperature === undefined ? agent.temperature : body.temperature;
     const executionMode = body.executionMode ?? agent.executionMode;
+    const requiresApproval = body.requiresApproval ?? agent.requiresApproval;
     const newVersion =
+      requiresApproval !== agent.requiresApproval ||
       objective !== agent.objective ||
       temperature !== agent.temperature ||
       executionMode !== agent.executionMode ||
@@ -548,6 +629,7 @@ export class MockAgentsDb {
       objective,
       temperature,
       executionMode,
+      requiresApproval,
       currentVersion: agent.currentVersion + (newVersion ? 1 : 0),
       memory: { enabled: body.memory?.enabled ?? agent.memory.enabled },
       triggers: {
@@ -583,6 +665,7 @@ export class MockAgentsDb {
         objective,
         temperature,
         executionMode,
+        requiresApproval,
         createdAt: agent.updatedAt,
         current: true,
       });

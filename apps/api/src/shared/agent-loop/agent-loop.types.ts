@@ -67,6 +67,53 @@ export interface AnsweredQuestion {
   answer: string | null;
 }
 
+/** Um passo do plano proposto (spec 007). */
+export interface PlanStep {
+  description: string;
+  /** Ids das tools que o passo pretende usar (só as da versão). */
+  tools: string[];
+}
+
+/**
+ * Plano que o agente propõe na fase de planejamento, quando a versão exige
+ * aprovação (spec 007). Nenhuma tool roda antes de alguém aprová-lo.
+ */
+export interface ProposedPlan {
+  summary: string;
+  steps: PlanStep[];
+}
+
+/** Limites de um plano proposto. */
+export const MAX_PLAN_STEPS = 10;
+export const PLAN_SUMMARY_LIMIT = 500;
+export const PLAN_STEP_LIMIT = 300;
+
+/** Fase do loop: planejar (sem tools, até a aprovação) ou executar. */
+export type LoopPhaseKind = 'planning' | 'executing';
+
+/** Decisão de quem revisou o plano que faz o loop continuar. */
+export interface ApprovalDecision {
+  decision: 'approve' | 'revise';
+  /** Comentário do revisor; obrigatório em `revise`. */
+  feedback: string | null;
+}
+
+/** Plano anterior e o pedido de ajuste, para a nova rodada de planejamento. */
+export interface PlanRevision {
+  plan: ProposedPlan;
+  feedback: string;
+}
+
+/** O que o modelo enxerga da fase de planejamento numa volta. */
+export interface PlanningPerception {
+  /** Rodada de planejamento, a partir de 1. */
+  round: number;
+  /** Na revisão: o plano recusado e o comentário de quem revisou. */
+  revision: PlanRevision | null;
+  /** Tools que a execução poderá usar depois da aprovação (só para planejar). */
+  availableTools: ToolSpec[];
+}
+
 /** Limites das notas da execução (memória de curto prazo, spec 004). */
 export const MAX_NOTES = 20;
 export const MAX_NOTE_KEY_LENGTH = 60;
@@ -109,6 +156,8 @@ export interface LoopIteration {
   observation: Observation | null;
   /** Volta em que o modelo perguntou ao usuário, com as respostas. */
   questions?: AnsweredQuestion[];
+  /** Volta em que o modelo propôs um plano (spec 007). */
+  plan?: ProposedPlan;
 }
 
 /** Andamento do objetivo, avaliado pelo modelo a cada volta. */
@@ -163,6 +212,13 @@ export interface Perception {
   canAsk: boolean;
   /** Memória do agente; ausente ou nula: memória desligada. */
   memory?: PerceptionMemory | null;
+  /**
+   * Fase de planejamento (spec 007): sem tools, a decisão esperada é propor
+   * um plano. Ausente ou nula: fase de execução.
+   */
+  planning?: PlanningPerception | null;
+  /** Plano aprovado por quem revisou; guia a execução (spec 007). */
+  approvedPlan?: ProposedPlan | null;
 }
 
 /** O que o modelo enxerga das memórias numa volta. */
@@ -178,6 +234,7 @@ export type Decision = (
   | { kind: 'final_answer'; thought: string; answer: string }
   | { kind: 'use_tool'; thought: string; tool: string; input: unknown }
   | { kind: 'ask_user'; thought: string; questions: ClarifyingQuestion[] }
+  | { kind: 'propose_plan'; thought: string; plan: ProposedPlan }
 ) & { goal: GoalAssessment };
 
 export interface Reasoning {
@@ -204,11 +261,17 @@ export interface LoopStep {
 
 /**
  * Como a execução terminou: objetivo alcançado, objetivo impossível
- * (resposta explica o bloqueio), voltas esgotadas ou pausada esperando o
- * usuário responder perguntas (`needs_input`).
+ * (resposta explica o bloqueio), voltas esgotadas, pausada esperando o
+ * usuário responder perguntas (`needs_input`) ou revisar o plano
+ * (`needs_approval`), ou o planejamento acabou sem plano (`no_plan`).
  */
 export type LoopStopReason =
-  'goal_achieved' | 'goal_blocked' | 'max_iterations' | 'needs_input';
+  | 'goal_achieved'
+  | 'goal_blocked'
+  | 'max_iterations'
+  | 'needs_input'
+  | 'needs_approval'
+  | 'no_plan';
 
 /**
  * Tudo o que o loop precisa para continuar depois das respostas do usuário.
@@ -230,12 +293,29 @@ export interface LoopCheckpoint {
   transitionCount: number;
   /** Notas da execução (ausente em checkpoints anteriores à memória). */
   notes?: Record<string, string>;
+  // Aprovação (spec 007). Ausentes em checkpoints anteriores: fase de
+  // execução, pausa por perguntas e orçamento de voltas a partir da 1.
+  phase?: LoopPhaseKind;
+  /** Por que pausou: respostas às perguntas ou revisão do plano. */
+  awaiting?: 'answers' | 'approval';
+  /** Primeira volta da fase atual (cada fase tem `maxIterations` voltas). */
+  phaseStartIteration?: number;
+  /** Planos propostos até aqui. */
+  planRounds?: number;
+  /** Plano esperando a decisão de quem revisa. */
+  pendingPlan?: ProposedPlan | null;
+  approvedPlan?: ProposedPlan | null;
+  revision?: PlanRevision | null;
 }
 
-/** Retomada depois da pausa: o checkpoint salvo e as respostas, na ordem. */
+/**
+ * Retomada depois da pausa: o checkpoint salvo e as respostas, na ordem, ou
+ * a decisão sobre o plano (spec 007).
+ */
 export interface LoopResume {
   checkpoint: LoopCheckpoint;
   answers: string[];
+  approval?: ApprovalDecision | null;
 }
 
 export interface LoopResult {
@@ -253,8 +333,15 @@ export interface LoopResult {
   transitions: LoopTransition[];
   /** Notas da execução ao terminar (vazio com a memória desligada). */
   notes: Record<string, string>;
-  /** Com `needs_input`: as perguntas e o checkpoint para retomar. */
-  pause: { questions: ClarifyingQuestion[]; checkpoint: LoopCheckpoint } | null;
+  /**
+   * Com `needs_input`: as perguntas e o checkpoint para retomar. Com
+   * `needs_approval`: o plano proposto (perguntas vazias) e o checkpoint.
+   */
+  pause: {
+    questions: ClarifyingQuestion[];
+    plan?: ProposedPlan;
+    checkpoint: LoopCheckpoint;
+  } | null;
 }
 
 /** Aviso a cada transição, para acompanhar a execução ao vivo. */

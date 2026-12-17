@@ -11,6 +11,8 @@ export const DEFAULT_MANUAL_INPUT =
 
 export const INTERRUPTED_MESSAGE =
   'A execução foi interrompida (a API reiniciou ou a instância caiu).';
+/** Planejamento sem plano (spec 007): as voltas acabaram e nada foi executado. */
+export const NO_PLAN_MESSAGE = 'O agente não propôs um plano.';
 
 const PROVIDER_ERROR_MESSAGES: Record<
   Exclude<AgentRunErrorCategory, 'timeout'>,

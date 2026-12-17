@@ -8,8 +8,11 @@ import { AgentsService } from '../agents/agents.service.js';
 import { Clock } from './run.clock.js';
 import {
   RunAnswersInvalidError,
+  RunApprovalInvalidError,
   RunNotFoundError,
+  RunNotWaitingApprovalError,
   RunNotWaitingError,
+  RunPlanRoundsExceededError,
   RunRefusedError,
 } from './run.errors.js';
 import { RunExecutor } from './run.executor.js';
@@ -20,7 +23,13 @@ import {
   resolveManualInput,
   truncateToMinute,
 } from './run.rules.js';
-import type { Run, RunCompletion, RunPage, RunSummary } from './run.types.js';
+import type {
+  ApprovalInput,
+  Run,
+  RunCompletion,
+  RunPage,
+  RunSummary,
+} from './run.types.js';
 import { RUNS_CONFIG, type RunsConfig } from './runs.config.js';
 import { RunsRepository } from './runs.repository.js';
 
@@ -252,6 +261,47 @@ export class RunsService {
       round: lastRound,
     });
     this.executor.enqueue(runId);
+    return this.get(runId);
+  }
+
+  /**
+   * Decisão sobre o plano proposto (spec 007). Aprovar ou pedir ajustes
+   * devolve a Run à fila e o loop continua da pausa; cancelar a encerra
+   * `cancelled` sem executar nada nem disparar o trigger Agent.
+   */
+  async decideApproval(runId: string, input: ApprovalInput): Promise<Run> {
+    const run = await this.get(runId);
+    if (run.status !== 'waiting_approval') {
+      throw new RunNotWaitingApprovalError(runId);
+    }
+    const feedback = input.feedback?.trim() || null;
+    if (input.decision === 'revise' && feedback === null) {
+      throw new RunApprovalInvalidError(
+        'Escreva o que precisa mudar no plano.',
+      );
+    }
+    const outcome = await this.repository.decideApproval(
+      runId,
+      { decision: input.decision, feedback },
+      { now: this.clock.now(), maxRevisions: this.config.maxPlanRounds },
+    );
+    if (outcome.status === 'not_waiting') {
+      throw new RunNotWaitingApprovalError(runId);
+    }
+    if (outcome.status === 'rounds_exceeded') {
+      throw new RunPlanRoundsExceededError(this.config.maxPlanRounds);
+    }
+    // Sem o plano nem o comentário: podem ter dados sensíveis (RNF2).
+    this.logger.log({
+      msg: 'run.approval',
+      runId,
+      agentId: run.agentId,
+      round: outcome.round,
+      decision: input.decision,
+    });
+    if (input.decision !== 'cancel') {
+      this.executor.enqueue(runId);
+    }
     return this.get(runId);
   }
 
