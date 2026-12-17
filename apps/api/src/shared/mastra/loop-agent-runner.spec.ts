@@ -1,6 +1,7 @@
 import { AgentToolBox } from './tools/agent-toolbox.js';
 import { toRunResult } from './loop-agent-runner.js';
-import { toDecision } from './mastra-reasoner.js';
+import { MAX_PLAN_STEPS } from '../agent-loop/index.js';
+import { normalizePlan, toDecision } from './mastra-reasoner.js';
 import { createShellTool } from './tools/shell.tool.js';
 
 const signal = () => new AbortController().signal;
@@ -17,6 +18,7 @@ describe('toDecision', () => {
         toolInput: '{"query":"nest"}',
         questions: null,
         answer: null,
+        plan: null,
       }),
     ).toEqual({
       kind: 'use_tool',
@@ -37,6 +39,7 @@ describe('toDecision', () => {
       toolInput: 'ls -la',
       questions: null,
       answer: null,
+      plan: null,
     });
     expect(decision).toMatchObject({ kind: 'use_tool', input: 'ls -la' });
   });
@@ -52,6 +55,7 @@ describe('toDecision', () => {
         toolInput: null,
         questions: null,
         answer: null,
+        plan: null,
       }),
     ).toEqual({
       kind: 'final_answer',
@@ -205,6 +209,7 @@ describe('perguntas do modelo', () => {
     tool: null,
     toolInput: null,
     answer: null,
+    plan: null,
   };
 
   it('ask_user vira pausa com as perguntas limpas e nos limites', () => {
@@ -234,5 +239,57 @@ describe('perguntas do modelo', () => {
 
   it('ask_user sem perguntas vira resposta final', () => {
     expect(toDecision({ ...raw, questions: [] }).kind).toBe('final_answer');
+  });
+});
+
+describe('plano proposto (spec 007)', () => {
+  const raw = {
+    thought: 'planejar',
+    goalStatus: 'in_progress' as const,
+    progress: '',
+    action: 'propose_plan' as const,
+    tool: null,
+    toolInput: null,
+    questions: null,
+    answer: null,
+  };
+
+  it('propose_plan vira plano limpo e nos limites', () => {
+    const decision = toDecision({
+      ...raw,
+      plan: {
+        summary: '  Listar arquivos e resumir  ',
+        steps: [
+          { description: '  Listar  ', tools: ['shell', ' shell ', ''] },
+          { description: '   ', tools: ['cursor'] },
+          ...Array.from({ length: 12 }, (_, index) => ({
+            description: `passo ${index}`,
+            tools: [],
+          })),
+        ],
+      },
+    });
+    expect(decision.kind).toBe('propose_plan');
+    if (decision.kind !== 'propose_plan') return;
+    expect(decision.plan.summary).toBe('Listar arquivos e resumir');
+    expect(decision.plan.steps).toHaveLength(MAX_PLAN_STEPS);
+    expect(decision.plan.steps[0]).toEqual({
+      description: 'Listar',
+      tools: ['shell'],
+    });
+  });
+
+  it('sem passos, o resumo vira o único passo', () => {
+    expect(normalizePlan({ summary: 'Fazer X', steps: [] })).toEqual({
+      summary: 'Fazer X',
+      steps: [{ description: 'Fazer X', tools: [] }],
+    });
+    expect(normalizePlan({ summary: ' ', steps: [] })).toBeNull();
+  });
+
+  it('propose_plan sem plano cai para resposta final', () => {
+    expect(toDecision({ ...raw, plan: null })).toMatchObject({
+      kind: 'final_answer',
+    });
   });
 });

@@ -12,6 +12,11 @@ export interface RunsConfig {
    * primeira. Protege contra ciclos (A → B → A …).
    */
   maxChainDepth: number;
+  /**
+   * Quantas vezes, no máximo, quem revisa pode pedir ajustes no plano de uma
+   * Run (spec 007). Depois, só aprovar ou cancelar.
+   */
+  maxPlanRounds: number;
   /** Liga os timers de cron e da varredura. Desligado nos testes (I5). */
   timersEnabled: boolean;
 }
@@ -19,6 +24,7 @@ export interface RunsConfig {
 export const DEFAULT_RUN_TIMEOUT_MS = 300_000;
 export const DEFAULT_RUN_MAX_CONCURRENCY = 4;
 export const DEFAULT_RUN_MAX_CHAIN_DEPTH = 5;
+export const DEFAULT_MAX_PLAN_ROUNDS = 3;
 
 export function loadRunsConfig(
   env: Record<string, string | undefined> = process.env,
@@ -34,6 +40,11 @@ export function loadRunsConfig(
       env,
       'RUN_MAX_CHAIN_DEPTH',
       DEFAULT_RUN_MAX_CHAIN_DEPTH,
+    ),
+    maxPlanRounds: positiveInt(
+      env,
+      'AGENT_LOOP_MAX_PLAN_ROUNDS',
+      DEFAULT_MAX_PLAN_ROUNDS,
     ),
     timersEnabled: env.NODE_ENV !== 'test',
   };

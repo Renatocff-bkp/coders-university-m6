@@ -141,6 +141,11 @@ export const agentVersions = pgTable(
       .array()
       .notNull()
       .default(sql`'{}'::uuid[]`),
+    /**
+     * Exige aprovação (spec 007): no loop, o agente propõe um plano e não
+     * executa nenhuma tool até alguém aprovar.
+     */
+    requiresApproval: boolean('requires_approval').notNull().default(false),
     createdAt: timestamp('created_at', { withTimezone: true })
       .notNull()
       .defaultNow(),
@@ -168,6 +173,7 @@ export const runStatus = pgEnum('run_status', [
   'queued',
   'running',
   'waiting_input',
+  'waiting_approval',
   'succeeded',
   'failed',
   'cancelled',
@@ -188,6 +194,7 @@ export const loopState = pgEnum('loop_state', [
   'acting',
   'observing',
   'waiting_user',
+  'waiting_approval',
   'completed',
   'stopped',
   'failed',
@@ -209,6 +216,11 @@ export const loopTransitionEvent = pgEnum('loop_transition_event', [
   'asked',
   'resumed',
   'error',
+  'plan_proposed',
+  'approved',
+  'revision_requested',
+  'cancelled',
+  'tool_refused',
 ]);
 export const runStepType = pgEnum('run_step_type', [
   'perception',
@@ -379,6 +391,51 @@ export const runQuestions = pgTable(
       table.runId,
       table.round,
       table.index,
+    ),
+  ],
+);
+
+/** Passo de um plano proposto (spec 007). */
+export interface RunApprovalStep {
+  description: string;
+  tools: string[];
+}
+
+/**
+ * Rodada de revisão do plano de uma Run com aprovação (spec 007): o plano
+ * proposto e a decisão de quem revisou (nula enquanto aguarda).
+ */
+export const runApprovals = pgTable(
+  'run_approvals',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    runId: uuid('run_id')
+      .notNull()
+      .references(() => runs.id, { onDelete: 'cascade' }),
+    round: integer('round').notNull(),
+    summary: text('summary').notNull(),
+    steps: jsonb('steps').$type<RunApprovalStep[]>().notNull(),
+    decision: text('decision').$type<'approve' | 'revise' | 'cancel'>(),
+    feedback: text('feedback'),
+    decidedAt: timestamp('decided_at', { withTimezone: true }),
+    createdAt: timestamp('created_at', { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    // Também indexa a FK run_id.
+    uniqueIndex('run_approvals_run_id_round_unique').on(
+      table.runId,
+      table.round,
+    ),
+    check('run_approvals_round_positive', sql`${table.round} >= 1`),
+    check(
+      'run_approvals_decision',
+      sql`${table.decision} IS NULL OR ${table.decision} IN ('approve', 'revise', 'cancel')`,
+    ),
+    check(
+      'run_approvals_decided_at',
+      sql`(${table.decision} IS NULL) = (${table.decidedAt} IS NULL)`,
     ),
   ],
 );
@@ -576,6 +633,7 @@ export type RunRow = typeof runs.$inferSelect;
 export type RunStepRow = typeof runSteps.$inferSelect;
 export type RunTransitionRow = typeof runTransitions.$inferSelect;
 export type RunQuestionRow = typeof runQuestions.$inferSelect;
+export type RunApprovalRow = typeof runApprovals.$inferSelect;
 export type AgentMemoryRow = typeof agentMemories.$inferSelect;
 export type KnowledgeCollectionRow = typeof knowledgeCollections.$inferSelect;
 export type KnowledgeDocumentRow = typeof knowledgeDocuments.$inferSelect;

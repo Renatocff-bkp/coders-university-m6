@@ -599,6 +599,34 @@ export function AgentForm({ agent }: AgentFormProps) {
           )}
           <Controller
             control={control}
+            name="requiresApproval"
+            render={({ field }) => (
+              <Field orientation="horizontal">
+                <Switch
+                  id="agent-requires-approval"
+                  name={field.name}
+                  checked={field.value}
+                  onCheckedChange={field.onChange}
+                  onBlur={field.onBlur}
+                  ref={field.ref}
+                  aria-describedby="agent-requires-approval-description"
+                />
+                <FieldContent>
+                  <FieldLabel htmlFor="agent-requires-approval">
+                    Exige aprovação
+                  </FieldLabel>
+                  <FieldDescription id="agent-requires-approval-description">
+                    O agente propõe um plano e não executa nenhuma ferramenta
+                    até alguém aprovar.
+                    {executionMode === 'single_shot' &&
+                      ' No modo single shot não há plano a aprovar: a opção volta a valer no modo loop.'}
+                  </FieldDescription>
+                </FieldContent>
+              </Field>
+            )}
+          />
+          <Controller
+            control={control}
             name="tools"
             render={({ field }) => (
               <div

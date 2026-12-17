@@ -3,12 +3,16 @@ import { z } from 'zod';
 
 import {
   MAX_OPTIONS_PER_QUESTION,
+  MAX_PLAN_STEPS,
   MAX_QUESTIONS_PER_ROUND,
+  PLAN_STEP_LIMIT,
+  PLAN_SUMMARY_LIMIT,
   renderPerception,
   type ClarifyingQuestion,
   type Decision,
   type LoopUsage,
   type Perception,
+  type ProposedPlan,
   type Reasoner,
   type Reasoning,
 } from '../agent-loop/index.js';
@@ -26,7 +30,7 @@ export const decisionSchema = z.object({
   progress: z
     .string()
     .describe('Resumo do que já foi feito e do que falta para o objetivo'),
-  action: z.enum(['use_tool', 'ask_user', 'final_answer']),
+  action: z.enum(['use_tool', 'ask_user', 'final_answer', 'propose_plan']),
   tool: z.string().nullable().describe('Id da ferramenta quando use_tool'),
   toolInput: z
     .string()
@@ -44,6 +48,22 @@ export const decisionSchema = z.object({
     .nullable()
     .describe('Perguntas ao usuário quando ask_user'),
   answer: z.string().nullable().describe('Resposta final quando final_answer'),
+  plan: z
+    .object({
+      summary: z.string().describe('O que vai fazer e por quê'),
+      steps: z
+        .array(
+          z.object({
+            description: z.string().describe('O que este passo faz'),
+            tools: z
+              .array(z.string())
+              .describe('Ids das ferramentas que o passo pretende usar'),
+          }),
+        )
+        .describe('Passos do plano, em ordem'),
+    })
+    .nullable()
+    .describe('Plano proposto quando propose_plan (fase de planejamento)'),
 });
 
 export type RawDecision = z.infer<typeof decisionSchema>;
@@ -100,6 +120,10 @@ export function toDecision(raw: RawDecision): Decision {
       goal,
     };
   }
+  const plan = normalizePlan(raw.plan);
+  if (raw.action === 'propose_plan' && plan) {
+    return { kind: 'propose_plan', thought: raw.thought, plan, goal };
+  }
   const questions = normalizeQuestions(raw.questions);
   if (raw.action === 'ask_user' && questions.length > 0) {
     return { kind: 'ask_user', thought: raw.thought, questions, goal };
@@ -128,6 +152,46 @@ export function normalizeQuestions(
     }))
     .filter((item) => item.question.length > 0)
     .slice(0, MAX_QUESTIONS_PER_ROUND);
+}
+
+/**
+ * Limpa o plano do modelo (spec 007): textos aparados e cortados, passos
+ * vazios fora, no máximo `MAX_PLAN_STEPS`, tools sem repetição. Sem passos,
+ * o resumo vira o único passo; sem resumo nem passos, não há plano.
+ */
+export function normalizePlan(raw: RawDecision['plan']): ProposedPlan | null {
+  if (!raw) {
+    return null;
+  }
+  const summary = clipText(raw.summary, PLAN_SUMMARY_LIMIT);
+  const steps = raw.steps
+    .map((step) => ({
+      description: clipText(step.description, PLAN_STEP_LIMIT),
+      tools: [
+        ...new Set(step.tools.map((tool) => tool.trim()).filter(Boolean)),
+      ],
+    }))
+    .filter((step) => step.description.length > 0)
+    .slice(0, MAX_PLAN_STEPS);
+  if (steps.length === 0) {
+    return summary
+      ? {
+          summary,
+          steps: [
+            {
+              description: clipText(summary, PLAN_STEP_LIMIT),
+              tools: [],
+            },
+          ],
+        }
+      : null;
+  }
+  return { summary: summary || steps[0].description, steps };
+}
+
+function clipText(text: string, max: number): string {
+  const trimmed = text.trim();
+  return trimmed.length > max ? `${trimmed.slice(0, max - 1)}…` : trimmed;
 }
 
 /** JSON inválido segue como texto: a validação da tool explica o erro ao modelo. */

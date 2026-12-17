@@ -58,6 +58,8 @@ export interface Agent {
   executionMode: ExecutionMode;
   /** Coleções que a tool `knowledge_search` consulta (spec 005). */
   knowledgeCollectionIds: string[];
+  /** Exige aprovação do plano antes de executar (spec 007); versiona. */
+  requiresApproval: boolean;
   runnable: AgentRunnable;
   /** Memória de longo prazo e notas da execução (spec 004); não versiona. */
   memory: { enabled: boolean };
@@ -90,6 +92,7 @@ export interface AgentVersionSummary {
   temperature: number | null;
   executionMode: ExecutionMode;
   knowledgeCollectionIds: string[];
+  requiresApproval: boolean;
   createdAt: string;
   current: boolean;
 }
@@ -135,6 +138,7 @@ export interface CreateAgentRequest {
   temperature?: number | null;
   executionMode?: ExecutionMode;
   knowledgeCollectionIds?: string[];
+  requiresApproval?: boolean;
   memory?: { enabled?: boolean };
   triggers?: {
     endpoint?: { enabled?: boolean };
@@ -184,6 +188,8 @@ export interface AgentFormValues {
   tools: string[];
   /** Coleções da base de conhecimento (com a tool `knowledge_search`). */
   knowledgeCollectionIds: string[];
+  /** Exige aprovação do plano antes de executar (spec 007). */
+  requiresApproval: boolean;
   agentTriggerEnabled: boolean;
   /** `''` quando nenhum agente está escolhido. */
   agentTriggerTargetId: string;

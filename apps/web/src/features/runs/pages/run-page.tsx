@@ -26,6 +26,7 @@ import {
   formatTokens,
 } from '@/lib/format';
 
+import { RunApproval, RunApprovalHistory } from '../components/run-approval';
 import { RunLoopState, RunTransitions } from '../components/run-loop';
 import { RunNotes, RunSavedMemories } from '../components/run-memory';
 import { RunOrigin } from '../components/run-origin';
@@ -39,7 +40,12 @@ import {
   RunStatusBadge,
 } from '../components/run-status-badge';
 import { useRun } from '../hooks';
-import { isActiveRun, pendingQuestions, type Run } from '../types';
+import {
+  isActiveRun,
+  pendingApproval,
+  pendingQuestions,
+  type Run,
+} from '../types';
 
 /** Página da execução (RF25). Atualiza a cada 2 s enquanto não termina. */
 export function RunPage() {
@@ -108,6 +114,7 @@ function RunDetail({ run }: { run: Run }) {
   const agent = useAgent(run.agent.id);
   const active = isActiveRun(run);
   const pending = pendingQuestions(run);
+  const plan = pendingApproval(run);
 
   return (
     <>
@@ -172,6 +179,10 @@ function RunDetail({ run }: { run: Run }) {
             />
           )}
 
+          {plan && (
+            <RunApproval key={plan.round} runId={run.id} approval={plan} />
+          )}
+
           {run.loop && <RunLoopState loop={run.loop} active={active} />}
 
           <section aria-labelledby="run-input">
@@ -198,11 +209,15 @@ function RunDetail({ run }: { run: Run }) {
                     ? 'A saída aparece aqui quando a execução terminar.'
                     : run.status === 'waiting_input'
                       ? 'A execução continua quando você responder às perguntas.'
-                      : 'Sem saída.'}
+                      : run.status === 'waiting_approval'
+                        ? 'A execução continua quando o plano for aprovado.'
+                        : 'Sem saída.'}
                 </p>
               )}
             </section>
           )}
+
+          <RunApprovalHistory approvals={run.approvals} />
 
           <RunAnsweredQuestions questions={run.questions} />
 

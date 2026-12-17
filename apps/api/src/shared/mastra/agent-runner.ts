@@ -5,10 +5,12 @@
 
 import type {
   AgentMemory,
+  ApprovalDecision,
   ClarifyingQuestion,
   GoalStatus,
   LoopState,
   LoopTransition,
+  ProposedPlan,
 } from '../agent-loop/index.js';
 import type { KnowledgeSearch } from '../knowledge/knowledge-ports.js';
 
@@ -32,6 +34,11 @@ export interface AgentRunVersion {
   executionMode?: 'loop' | 'single_shot';
   /** Coleções da base de conhecimento lidas por `knowledge_search` (spec 005). */
   knowledgeCollectionIds?: readonly string[];
+  /**
+   * Exige aprovação (spec 007): no loop, propõe um plano e pausa sem executar
+   * nenhuma tool até alguém aprovar. Ignorado no `single_shot`.
+   */
+  requiresApproval?: boolean;
 }
 
 export interface AgentRunRequest {
@@ -45,9 +52,14 @@ export interface AgentRunRequest {
   onProgress?: (progress: AgentRunProgress) => void;
   /**
    * Continuação de uma Run pausada: o checkpoint salvo (JSON opaco para quem
-   * guarda) e as respostas do usuário, na ordem das perguntas.
+   * guarda) e as respostas do usuário, na ordem das perguntas, ou a decisão
+   * sobre o plano proposto (spec 007).
    */
-  resume?: { checkpoint: unknown; answers: string[] };
+  resume?: {
+    checkpoint: unknown;
+    answers: string[];
+    approval?: ApprovalDecision | null;
+  };
   /**
    * Memória do agente nesta execução (spec 004): as recentes já carregadas e
    * as operações presas ao agente e à Run. Ausente: memória desligada.
@@ -84,8 +96,15 @@ export interface AgentRunResult {
   steps: AgentRunStep[];
   /** Estado final, objetivo e transições do loop. */
   loop?: AgentRunLoop;
-  /** O agente pausou para perguntar: as perguntas e o checkpoint para retomar. */
-  pause?: { questions: ClarifyingQuestion[]; checkpoint: unknown };
+  /**
+   * O agente pausou: para perguntar (as perguntas) ou para a revisão do plano
+   * (`plan`, perguntas vazias), com o checkpoint para retomar.
+   */
+  pause?: {
+    questions: ClarifyingQuestion[];
+    plan?: ProposedPlan;
+    checkpoint: unknown;
+  };
 }
 
 /** Estado atual do loop durante a execução. */

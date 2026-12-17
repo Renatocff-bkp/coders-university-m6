@@ -243,6 +243,17 @@ function AgentConfig({ agent }: { agent: Agent }) {
                   Não usadas no modo single shot.
                 </p>
               )}
+            {agent.requiresApproval && (
+              <p className="mt-1.5 text-xs font-medium">
+                Exige aprovação
+                {agent.executionMode === 'single_shot' && (
+                  <span className="font-normal text-muted-foreground">
+                    {' '}
+                    (não vale no modo single shot)
+                  </span>
+                )}
+              </p>
+            )}
           </RailItem>
           <RailItem term="Versão">
             <Link

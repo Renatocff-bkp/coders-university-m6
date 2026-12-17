@@ -26,6 +26,10 @@ export const agentResponseSchema = z
     knowledgeCollectionIds: z.array(z.uuid()).meta({
       description: 'Coleções lidas pela tool knowledge_search (spec 005)',
     }),
+    requiresApproval: z.boolean().meta({
+      description:
+        'Exige aprovação do plano antes de executar qualquer tool (spec 007)',
+    }),
     runnable: z
       .object({
         manual: z.boolean(),
@@ -80,6 +84,7 @@ export const agentVersionSummarySchema = z
     temperature: z.number().nullable(),
     executionMode: z.enum(EXECUTION_MODES),
     knowledgeCollectionIds: z.array(z.uuid()),
+    requiresApproval: z.boolean(),
     createdAt: z.iso.datetime(),
     current: z.boolean(),
   })

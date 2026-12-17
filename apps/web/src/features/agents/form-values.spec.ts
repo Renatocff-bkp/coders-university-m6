@@ -27,6 +27,7 @@ const base: AgentFormValues = {
   cronTimezone: 'America/Sao_Paulo',
   tools: [],
   knowledgeCollectionIds: [],
+  requiresApproval: false,
   agentTriggerEnabled: false,
   agentTriggerTargetId: '',
 };
@@ -47,6 +48,25 @@ describe('memória (spec 004)', () => {
     expect(toUpdateRequest(agent, { ...values, memoryEnabled: false })).toEqual(
       { memory: { enabled: false } },
     );
+  });
+});
+
+describe('aprovação (spec 007)', () => {
+  it('na criação só envia requiresApproval quando ligada', () => {
+    expect(toCreateRequest(base)).not.toHaveProperty('requiresApproval');
+    expect(
+      toCreateRequest({ ...base, requiresApproval: true }).requiresApproval,
+    ).toBe(true);
+  });
+
+  it('no PATCH envia só quando muda', () => {
+    const agent = scheduledAgent;
+    const values = agentToFormValues(agent);
+    expect(values.requiresApproval).toBe(false);
+    expect(toUpdateRequest(agent, values)).toEqual({});
+    expect(
+      toUpdateRequest(agent, { ...values, requiresApproval: true }),
+    ).toEqual({ requiresApproval: true });
   });
 });
 

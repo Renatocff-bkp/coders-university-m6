@@ -85,6 +85,10 @@ export const createAgentSchema = z
       description:
         'Coleções da base de conhecimento lidas pela tool knowledge_search (obrigatórias com ela, 1 a 20). Mudar cria versão',
     }),
+    requiresApproval: z.boolean().optional().meta({
+      description:
+        'Exige aprovação (spec 007): no modo loop o agente propõe um plano e não executa nenhuma tool até alguém aprovar. Padrão false; mudar cria versão',
+    }),
     triggers: triggersSchema.optional(),
     memory: z
       .strictObject({ enabled: z.boolean().optional() })

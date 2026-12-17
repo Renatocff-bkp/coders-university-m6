@@ -8,9 +8,12 @@ import type { Response } from 'express';
 
 import {
   RunAnswersInvalidError,
+  RunApprovalInvalidError,
   RunDomainError,
   RunNotFoundError,
+  RunNotWaitingApprovalError,
   RunNotWaitingError,
+  RunPlanRoundsExceededError,
   RunRefusedError,
 } from '../../../run.errors.js';
 
@@ -31,11 +34,24 @@ export function toRunHttp(error: RunDomainError): {
   if (error instanceof RunNotFoundError) {
     return httpError(HttpStatus.NOT_FOUND, 'Not Found', error.message);
   }
-  if (error instanceof RunNotWaitingError) {
+  if (
+    error instanceof RunNotWaitingError ||
+    error instanceof RunNotWaitingApprovalError
+  ) {
     return httpError(HttpStatus.CONFLICT, 'Conflict', error.message);
   }
-  if (error instanceof RunAnswersInvalidError) {
+  if (
+    error instanceof RunAnswersInvalidError ||
+    error instanceof RunApprovalInvalidError
+  ) {
     return httpError(HttpStatus.BAD_REQUEST, 'Bad Request', error.message);
+  }
+  if (error instanceof RunPlanRoundsExceededError) {
+    return httpError(
+      HttpStatus.UNPROCESSABLE_ENTITY,
+      'Unprocessable Entity',
+      error.message,
+    );
   }
   if (error instanceof RunRefusedError) {
     const { status, body } = httpError(

@@ -9,7 +9,12 @@ import {
   pausedScheduleAgent,
   scheduledAgent,
 } from '../../test/fixtures/agents';
-import { AUTH_ERROR, makeRun, makeWaitingRun } from '../../test/fixtures/runs';
+import {
+  AUTH_ERROR,
+  makeApprovalRun,
+  makeRun,
+  makeWaitingRun,
+} from '../../test/fixtures/runs';
 import { db } from '../../test/msw/handlers';
 import { renderApp } from '../../test/render';
 
@@ -452,5 +457,125 @@ describe('acionamento de agentes', () => {
         name: `Acionada por ${scheduledAgent.name}`,
       }),
     ).toHaveAttribute('href', `/runs/${sourceId}`);
+  });
+});
+
+describe('aprovação do plano (spec 007)', () => {
+  const approvalId = fixtureId(40_101);
+  beforeEach(() => {
+    db.reset();
+    db.runs.unshift(makeApprovalRun(scheduledAgent, { id: approvalId }));
+  });
+
+  it('mostra o plano e aprova: a execução segue até "Concluída"', async () => {
+    const { user } = renderApp(`/runs/${approvalId}`);
+    const panel = await screen.findByRole('region', { name: 'Revisar plano' });
+    expect(
+      screen.getByText('Status da execução: Aguardando aprovação'),
+    ).toBeInTheDocument();
+    expect(
+      within(panel).getByText('Buscar os PRs abertos e resumir por time.'),
+    ).toBeInTheDocument();
+    expect(within(panel).getByText('Buscar os PRs abertos hoje')).toBeVisible();
+
+    await user.click(
+      within(panel).getByRole('button', { name: 'Aprovar e executar' }),
+    );
+    await waitFor(() =>
+      expect(db.approvalDecisions.get(approvalId)).toEqual([
+        { decision: 'approve' },
+      ]),
+    );
+    expect(
+      await screen.findByText(
+        'Status da execução: Concluída',
+        {},
+        { timeout: 6_000 },
+      ),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole('region', { name: 'Revisar plano' }),
+    ).not.toBeInTheDocument();
+    const history = screen.getByRole('region', { name: 'Revisões do plano' });
+    expect(within(history).getByText('Aprovado')).toBeInTheDocument();
+  });
+
+  it('pedir ajustes exige comentário e envia o texto', async () => {
+    const { user } = renderApp(`/runs/${approvalId}`);
+    const panel = await screen.findByRole('region', { name: 'Revisar plano' });
+    await user.click(
+      within(panel).getByRole('button', { name: 'Pedir ajustes' }),
+    );
+    const field = within(panel).getByLabelText('O que precisa mudar?');
+    await waitFor(() => expect(field).toHaveFocus());
+
+    await user.click(
+      within(panel).getByRole('button', { name: 'Enviar ajustes' }),
+    );
+    expect(
+      within(panel).getByText('Escreva o que precisa mudar no plano.'),
+    ).toBeInTheDocument();
+    expect(db.approvalDecisions.has(approvalId)).toBe(false);
+
+    await user.type(field, 'Só os PRs de pagamentos');
+    await user.click(
+      within(panel).getByRole('button', { name: 'Enviar ajustes' }),
+    );
+    await waitFor(() =>
+      expect(db.approvalDecisions.get(approvalId)).toEqual([
+        { decision: 'revise', feedback: 'Só os PRs de pagamentos' },
+      ]),
+    );
+  });
+
+  it('cancelar pede confirmação e encerra a execução', async () => {
+    const { user } = renderApp(`/runs/${approvalId}`);
+    const panel = await screen.findByRole('region', { name: 'Revisar plano' });
+    await user.click(
+      within(panel).getByRole('button', { name: 'Cancelar execução' }),
+    );
+    const dialog = await screen.findByRole('alertdialog', {
+      name: 'Cancelar esta execução?',
+    });
+    await user.click(within(dialog).getByRole('button', { name: 'Voltar' }));
+    expect(db.approvalDecisions.has(approvalId)).toBe(false);
+
+    await user.click(
+      within(panel).getByRole('button', { name: 'Cancelar execução' }),
+    );
+    await user.click(
+      within(
+        await screen.findByRole('alertdialog', {
+          name: 'Cancelar esta execução?',
+        }),
+      ).getByRole('button', { name: 'Cancelar execução' }),
+    );
+    expect(
+      await screen.findByText('Status da execução: Cancelada'),
+    ).toBeInTheDocument();
+    expect(db.approvalDecisions.get(approvalId)).toEqual([
+      { decision: 'cancel' },
+    ]);
+  });
+
+  it('erro da API aparece no painel', async () => {
+    const { user } = renderApp(`/runs/${approvalId}`);
+    const panel = await screen.findByRole('region', { name: 'Revisar plano' });
+    db.findRun(approvalId)!.status = 'running';
+    await user.click(
+      within(panel).getByRole('button', { name: 'Aprovar e executar' }),
+    );
+    expect(
+      await within(panel).findByText(
+        'Esta execução não está aguardando aprovação.',
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it('a lista de execuções mostra "Aguardando aprovação"', async () => {
+    renderApp(`/agents/${scheduledAgent.id}/runs`);
+    expect(await screen.findAllByText('Aguardando aprovação')).not.toHaveLength(
+      0,
+    );
   });
 });

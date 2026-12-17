@@ -103,6 +103,9 @@ export function AgentVersionPage() {
             <div className="flex flex-wrap items-center gap-2 text-sm">
               <span className="text-muted-foreground">Ferramentas:</span>
               <ToolList tools={query.data.tools} />
+              {query.data.requiresApproval && (
+                <span className="text-xs font-medium">· Exige aprovação</span>
+              )}
             </div>
             {query.data.knowledgeCollectionIds.length > 0 && (
               <div className="flex flex-wrap items-center gap-2 text-sm">

@@ -88,12 +88,13 @@ Componentes de domínio ficam em `apps/web/src/features/agents/components/`:
 
 Componentes de execução ficam em `apps/web/src/features/runs/components/` (spec 002):
 
-| Componente         | Faz                                                                      |
-| ------------------ | ------------------------------------------------------------------------ |
-| `run-status-badge` | Status da execução no mapeamento abaixo; `running` com ponto pulsante    |
-| `run-origin`       | "Manual" ou "Agendado para {data no fuso do agente}" (ponto + texto)     |
-| `runs-table`       | Tabela de execuções (≥ 640px) e lista empilhada; linha é link para a Run |
-| `run-dialog`       | Diálogo "Executar {nome}": entrada opcional, contador, Ctrl/Cmd+Enter    |
+| Componente         | Faz                                                                                                               |
+| ------------------ | ----------------------------------------------------------------------------------------------------------------- |
+| `run-status-badge` | Status da execução no mapeamento abaixo; `running` com ponto pulsante                                             |
+| `run-origin`       | "Manual" ou "Agendado para {data no fuso do agente}" (ponto + texto)                                              |
+| `runs-table`       | Tabela de execuções (≥ 640px) e lista empilhada; linha é link para a Run                                          |
+| `run-dialog`       | Diálogo "Executar {nome}": entrada opcional, contador, Ctrl/Cmd+Enter                                             |
+| `run-approval`     | "Revisar plano" (spec 007): aprovar, pedir ajustes (comentário), cancelar com confirmação; histórico das revisões |
 
 Componentes da base de conhecimento ficam em `apps/web/src/features/knowledge/components/` (spec 005):
 
@@ -128,6 +129,8 @@ Use sempre o mesmo mapeamento de cor/variante de `Badge`:
 | `succeeded`        | sucesso (`success`)                               |
 | `failed`           | erro (`destructive`)                              |
 | `cancelled`        | neutro (`outline`)                                |
+| `waiting_input`    | neutro (`outline`) — "Aguardando resposta"        |
+| `waiting_approval` | neutro (`outline`) — "Aguardando aprovação"       |
 
 Documento: `pending` (Na fila) → `secondary`; `processing` (Processando) → `info` + indicador animado; `ready` (Pronto) → `success`; `failed` (Falhou) → `destructive`.
 

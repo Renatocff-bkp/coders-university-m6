@@ -25,6 +25,7 @@ export function presentAgent(agent: Agent): AgentResponse {
     temperature: agent.temperature,
     executionMode: agent.executionMode,
     knowledgeCollectionIds: [...agent.knowledgeCollectionIds],
+    requiresApproval: agent.requiresApproval,
     runnable: { manual: agent.runnable.manual, reason: agent.runnable.reason },
     memory: { enabled: agent.memory.enabled },
     triggers: {
@@ -65,6 +66,7 @@ export function presentVersion(version: AgentVersion): AgentVersionResponse {
     temperature: version.temperature,
     executionMode: version.executionMode,
     knowledgeCollectionIds: [...version.knowledgeCollectionIds],
+    requiresApproval: version.requiresApproval,
     instructions: version.instructions,
     objective: version.objective,
     createdAt: version.createdAt.toISOString(),
@@ -83,6 +85,7 @@ export function presentVersionPage(
       temperature: version.temperature,
       executionMode: version.executionMode,
       knowledgeCollectionIds: [...version.knowledgeCollectionIds],
+      requiresApproval: version.requiresApproval,
       createdAt: version.createdAt.toISOString(),
       current: version.current,
     })),

@@ -1,5 +1,6 @@
 import { z } from '../../../../../agents/interfaces/http/internal/dto/zod.js';
 import {
+  APPROVAL_DECISIONS,
   GOAL_STATUSES,
   LOOP_PHASES,
   LOOP_STATES,
@@ -96,6 +97,29 @@ export const runQuestionResponseSchema = z
   })
   .meta({ id: 'RunQuestion' });
 
+export const runApprovalResponseSchema = z
+  .object({
+    round: z.number().int().min(1),
+    summary: z.string().meta({ description: 'Resumo do plano proposto' }),
+    steps: z
+      .array(
+        z.object({
+          description: z.string(),
+          tools: z.array(z.string()).meta({
+            description: 'Ferramentas que o passo pretende usar',
+          }),
+        }),
+      )
+      .meta({ description: 'Passos do plano, em ordem' }),
+    decision: z.enum(APPROVAL_DECISIONS).nullable().meta({
+      description: 'Nula enquanto aguarda a revisão',
+    }),
+    feedback: z.string().nullable(),
+    decidedAt: z.iso.datetime().nullable(),
+    createdAt: z.iso.datetime(),
+  })
+  .meta({ id: 'RunApproval' });
+
 const agentRefSchema = z.object({ id: z.uuid(), name: z.string() });
 
 export const runHandoffResponseSchema = z
@@ -132,6 +156,10 @@ export const runResponseSchema = z
     questions: z.array(runQuestionResponseSchema).meta({
       description:
         'Perguntas do agente ao usuário (pendentes quando status = waiting_input)',
+    }),
+    approvals: z.array(runApprovalResponseSchema).meta({
+      description:
+        'Rodadas de revisão do plano (spec 007); a última fica pendente quando status = waiting_approval',
     }),
     parentRun: z
       .object({ id: z.uuid(), agent: agentRefSchema })

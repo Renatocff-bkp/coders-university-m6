@@ -50,6 +50,7 @@ describe('Documentação interna (e2e)', () => {
           'POST /agents',
           'POST /agents/{id}/runs',
           'POST /runs/{id}/answers',
+          'POST /runs/{id}/approval',
           // Base de conhecimento (spec 005)
           'GET /knowledge/collections',
           'POST /knowledge/collections',

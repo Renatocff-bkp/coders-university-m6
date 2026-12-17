@@ -1,7 +1,7 @@
 // Chamadas HTTP de execuções (API interna, spec 002).
 import { apiRequest } from '@/lib/api-client';
 
-import type { Run, RunPage, RunSummary } from './types';
+import type { ApprovalDecision, Run, RunPage, RunSummary } from './types';
 
 export function createRun(
   agentId: string,
@@ -28,6 +28,17 @@ export function answerRun(id: string, answers: string[]): Promise<Run> {
   return apiRequest<Run>(`/runs/${encodeURIComponent(id)}/answers`, {
     method: 'POST',
     body: { answers },
+  });
+}
+
+/** Decisão sobre o plano proposto (spec 007). */
+export function decideRunApproval(
+  id: string,
+  body: { decision: ApprovalDecision; feedback?: string },
+): Promise<Run> {
+  return apiRequest<Run>(`/runs/${encodeURIComponent(id)}/approval`, {
+    method: 'POST',
+    body,
   });
 }
 

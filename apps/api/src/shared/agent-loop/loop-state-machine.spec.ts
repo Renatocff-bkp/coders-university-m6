@@ -61,7 +61,20 @@ describe('LoopStateMachine', () => {
       'forced_stop',
       'asked',
       'error',
+      'plan_proposed',
+      'tool_refused',
     ]);
+  });
+
+  it('aprovação: o plano pausa e a decisão retoma ou encerra (spec 007)', () => {
+    expect(nextState('reasoning', 'plan_proposed')).toBe('waiting_approval');
+    expect(nextState('reasoning', 'tool_refused')).toBe('observing');
+    expect(nextState('waiting_approval', 'approved')).toBe('perceiving');
+    expect(nextState('waiting_approval', 'revision_requested')).toBe(
+      'perceiving',
+    );
+    expect(nextState('waiting_approval', 'cancelled')).toBe('stopped');
+    expect(nextState('waiting_user', 'approved')).toBeNull();
   });
 
   it('qualquer estado não final vai para failed; estados finais não saem', () => {

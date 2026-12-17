@@ -7,8 +7,14 @@ import {
 
 import { PAGE_SIZE, pageToOffset } from '@/features/agents/search-params';
 
-import { answerRun, createRun, getRun, listAgentRuns } from './api';
-import { isActiveRun, isTrackedRun } from './types';
+import {
+  answerRun,
+  createRun,
+  decideRunApproval,
+  getRun,
+  listAgentRuns,
+} from './api';
+import { isActiveRun, isTrackedRun, type ApprovalDecision } from './types';
 
 /** Intervalos de atualização enquanto há execução em andamento (RF25/RF26). */
 export const RUN_POLL_MS = 2_000;
@@ -58,6 +64,21 @@ export function useCreateRun(agentId: string) {
 }
 
 /** Responde as perguntas; a Run volta para a fila e a tela retoma a consulta. */
+/** Aprovar, pedir ajustes ou cancelar o plano de uma execução (spec 007). */
+export function useDecideRunApproval(runId: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (body: { decision: ApprovalDecision; feedback?: string }) =>
+      decideRunApproval(runId, body),
+    onSuccess: (run) => {
+      queryClient.setQueryData(runKeys.detail(runId), run);
+      return queryClient.invalidateQueries({
+        queryKey: runKeys.lists(run.agentId),
+      });
+    },
+  });
+}
+
 export function useAnswerRun(runId: string) {
   const queryClient = useQueryClient();
   return useMutation({

@@ -4,6 +4,7 @@ export const RUN_STATUSES = [
   'queued',
   'running',
   'waiting_input',
+  'waiting_approval',
   'succeeded',
   'failed',
   'cancelled',
@@ -64,6 +65,7 @@ export const LOOP_STATES = [
   'acting',
   'observing',
   'waiting_user',
+  'waiting_approval',
   'completed',
   'stopped',
   'failed',
@@ -82,7 +84,12 @@ export type LoopTransitionEvent =
   | 'acted'
   | 'asked'
   | 'resumed'
-  | 'error';
+  | 'error'
+  | 'plan_proposed'
+  | 'approved'
+  | 'revision_requested'
+  | 'cancelled'
+  | 'tool_refused';
 
 /** Estado atual do loop e objetivo da execução (ao vivo enquanto roda). */
 export interface RunLoop {
@@ -115,6 +122,28 @@ export interface RunQuestion {
 
 export const RUN_ANSWER_MAX = 2_000;
 
+/** Passo do plano proposto pelo agente (spec 007). */
+export interface RunPlanStep {
+  description: string;
+  /** Ferramentas que o passo pretende usar. */
+  tools: string[];
+}
+
+export type ApprovalDecision = 'approve' | 'revise' | 'cancel';
+
+/** Rodada de revisão do plano: o plano e a decisão (nula enquanto aguarda). */
+export interface RunApproval {
+  round: number;
+  summary: string;
+  steps: RunPlanStep[];
+  decision: ApprovalDecision | null;
+  feedback: string | null;
+  decidedAt: string | null;
+  createdAt: string;
+}
+
+export const APPROVAL_FEEDBACK_MAX = 2_000;
+
 export interface Run extends RunBase {
   input: string;
   output: string | null;
@@ -128,6 +157,8 @@ export interface Run extends RunBase {
   transitions: RunTransition[];
   /** Perguntas feitas ao usuário, de todas as rodadas. */
   questions: RunQuestion[];
+  /** Rodadas de revisão do plano (spec 007); vazio sem aprovação. */
+  approvals: RunApproval[];
   /** Quem acionou esta execução (trigger `agent`). */
   parentRun: { id: string; agent: { id: string; name: string } } | null;
   /** Agentes que esta execução acionou ao terminar. */
@@ -163,6 +194,13 @@ export interface RunPage {
 export function pendingQuestions(run: Run): RunQuestion[] {
   if (run.status !== 'waiting_input') return [];
   return run.questions.filter((question) => question.answer === null);
+}
+
+/** Plano esperando revisão (a última rodada, sem decisão), ou null. */
+export function pendingApproval(run: Run): RunApproval | null {
+  if (run.status !== 'waiting_approval') return null;
+  const last = run.approvals.at(-1);
+  return last && last.decision === null ? last : null;
 }
 
 /** Ainda há algo a acompanhar: a execução ou um agente que ela acionou. */
